@@ -44,3 +44,5 @@ including after Save As. It leaves their unsaved document and base revision
 intact. WordCraft multi-document activation remains separate work. Domain tests
 cover authority, no-transfer activation, misses, late races and invalid replies;
 the parent `tests/text_activation_browser.mjs` checks real Files/CodeMirror.
+
+A snapshot on a PostgreSQL-backed home also returns `acceptedRevision`, which identifies the file and its accepted revision number. Pass it with the selected `expectedRevision` (the SHA-256) to move, rename, remove, download or Open With. The desktop retains both values while a confirmation dialog is open. This protects a selection when another session restores identical bytes or replaces the file under the same name.

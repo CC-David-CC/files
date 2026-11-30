@@ -299,7 +299,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
         const choices = openChoices(item.path);
         if (choices.length < 2 || signal.aborted) return;
         const opener = await ask({title:'Open '+item.name+' with',fieldLabel:'Application',choices,signal});
-        if (opener !== null) await execute('open',{path:item.path,openWith:opener,expectedRevision:item.sha256});
+        if (opener !== null) await execute('open',{path:item.path,openWith:opener,expectedRevision:item.sha256,acceptedRevision:item.acceptedRevision});
         return;
       }
       if (event.id === Remove.id) {
@@ -310,7 +310,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
         const title = temporary ? 'Delete the selected items from this tab?' : items.length === 1 ? 'Delete ' + items[0].name + ' from your account?' : 'Delete ' + items.length + ' items from your account?';
         if (await ask({title, items, danger: true, signal}) && !signal.aborted) {
           focusFileList();
-          await execute('remove', {items: items.map(item => ({path: item.path, expectedRevision: item.sha256}))});
+          await execute('remove', {items: items.map(item => ({path: item.path, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision}))});
         }
         return;
       }
@@ -319,7 +319,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
         const name = await ask({title: 'Rename ' + item.name, value: item.name, confirmLabel: 'Rename', signal});
         if (name !== null && !signal.aborted) {
           focusFileList();
-          await execute('rename', {path: item.path, name, expectedRevision: item.sha256});
+          await execute('rename', {path: item.path, name, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
         }
       }
       if (event.id === Move.id) {
@@ -332,11 +332,11 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
           selectDestination, confirmLabel: 'Move', signal});
         if (destination !== null && !signal.aborted) {
           focusFileList();
-          await execute('move', {path: item.path, destination, expectedRevision: item.sha256});
+          await execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
         }
       }
       if (event.id === Download.id) {
-        const result = await execute('download', {path: item.path, expectedRevision: item.sha256}); if (signal.aborted) return;
+        const result = await execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision}); if (signal.aborted) return;
         const url = URL.createObjectURL(new Blob([result.data])), link = document.createElement('a'); link.href = url; link.download = result.name; link.hidden = true; document.body.append(link);
         const timer = setTimeout(() => { URL.revokeObjectURL(url); downloads.delete(url); }, 60000); downloads.set(url, timer);
         try { link.click(); setMessage('Download started: ' + result.name); } finally { link.remove(); }

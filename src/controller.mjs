@@ -11,9 +11,17 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
   const inspect = () => ({instanceId, sessionId, directory, entries: structuredClone(entries), busy, disposed, error, notice, revision});
   const emit = () => { revision++; const s = inspect(); for (const listener of [...listeners]) listener(s); };
   const entry = value => { const p = path(value), found = entries.find(item => item.path === p); if (!found) throw Error('Refresh and select a file in this folder.'); return found; };
+  function revisionOptions(acceptedRevision) {
+    if (acceptedRevision === undefined) return [];
+    if (typeof acceptedRevision !== 'string' ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[1-9][0-9]{0,18}$/.test(acceptedRevision)) {
+      throw TypeError('Invalid accepted file revision.');
+    }
+    return [{previousRevision:acceptedRevision}];
+  }
   function removalTargets(args) {
-    if (args.items !== undefined && (args.path !== undefined || args.expectedRevision !== undefined)) throw TypeError('Specify one deletion selection.');
-    const items = args.items === undefined ? [{path: args.path, expectedRevision: args.expectedRevision}] : args.items;
+    if (args.items !== undefined && (args.path !== undefined || args.expectedRevision !== undefined || args.acceptedRevision !== undefined)) throw TypeError('Specify one deletion selection.');
+    const items = args.items === undefined ? [{path: args.path, expectedRevision: args.expectedRevision, acceptedRevision:args.acceptedRevision}] : args.items;
     if (!Array.isArray(items) || !items.length || items.length > 1024) throw TypeError('Select between 1 and 1024 items.');
     const seen = new Set();
     return Object.freeze(items.map(item => {
@@ -21,7 +29,8 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       if (seen.has(selected.path)) throw TypeError('A deletion selection cannot contain duplicates.');
       seen.add(selected.path);
       if (!selected.directory && !/^[0-9a-f]{64}$/.test(item.expectedRevision || '')) throw TypeError('An exact selected file revision is required.');
-      return Object.freeze({path: selected.path, expectedRevision: selected.directory ? null : item.expectedRevision});
+      revisionOptions(item.acceptedRevision);
+      return Object.freeze({path: selected.path, expectedRevision: selected.directory ? null : item.expectedRevision, acceptedRevision:selected.directory ? undefined : item.acceptedRevision});
     }));
   }
   async function refresh(destination = directory) {
@@ -49,7 +58,7 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       if (selected.directory) return {...selected, sha256: null};
       const version = await files.version(selected.path); check(); return {...selected, ...version};
     },
-    async open({path: value, openWith, expectedRevision}) {
+    async open({path: value, openWith, expectedRevision, acceptedRevision}) {
       const selected = entry(value);
       if (openWith !== undefined) {
         if (selected.directory || typeof openWith !== 'string' || !/^[0-9a-f]{64}$/.test(expectedRevision || '')) {
@@ -62,8 +71,8 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
         if (activated) return {status: 'activated', path: selected.path};
       }
       const result = await files.read(selected.path); check();
-      if (openWith !== undefined && result.sha256 !== expectedRevision) throw Error('This file changed. Select it again before opening.');
-      const opened = await openFile({path: selected.path, name: selected.name, sha256: result.sha256, data: result.data, sessionId, sourceInstanceId: instanceId, ...(openWith === undefined ? {} : {openWith})}); check();
+      if (openWith !== undefined && (result.sha256 !== expectedRevision || (acceptedRevision !== undefined && result.acceptedRevision !== acceptedRevision))) throw Error('This file changed. Select it again before opening.');
+      const opened = await openFile({path: selected.path, name: selected.name, sha256: result.sha256, ...(result.acceptedRevision && {acceptedRevision:result.acceptedRevision}), data: result.data, sessionId, sourceInstanceId: instanceId, ...(openWith === undefined ? {} : {openWith})}); check();
       if (opened?.status === 'activated') return {status: 'activated', path: selected.path};
       return {status: 'opened', path: selected.path, sha256: result.sha256};
     },
@@ -79,26 +88,26 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       const destination = path((directory ? directory + '/' : '') + name);
       await files.mkdir(destination); check(); return confirmed({status: 'created', path: destination, committed: true}, files.temporary ? 'Folder created in this tab.' : 'Folder created on the server.');
     },
-    async rename({path: value, name, expectedRevision}) {
+    async rename({path: value, name, expectedRevision, acceptedRevision}) {
       const selected = entry(value); if (selected.directory) throw Error('Folder moves are not enabled yet.');
       if (typeof name !== 'string' || name.includes('/')) throw TypeError('A filename is required.');
       if (!/^[0-9a-f]{64}$/.test(expectedRevision || '')) throw TypeError('An exact selected file revision is required.');
       const destination = path((directory ? directory + '/' : '') + name);
-      await files.rename(selected.path, destination, expectedRevision); check(); return confirmed({status: 'renamed', path: destination, committed: true}, files.temporary ? 'Renamed in this tab.' : 'Renamed on the server.');
+      await files.rename(selected.path, destination, expectedRevision, ...revisionOptions(acceptedRevision)); check(); return confirmed({status: 'renamed', path: destination, committed: true}, files.temporary ? 'Renamed in this tab.' : 'Renamed on the server.');
     },
-    async move({path: value, destination, expectedRevision}) {
+    async move({path: value, destination, expectedRevision, acceptedRevision}) {
       const selected = entry(value); if (selected.directory) throw Error('Folder moves are not enabled yet.');
       const target = path(destination);
       if (target === selected.path) throw Error('Choose a different destination.');
       if (!/^[0-9a-f]{64}$/.test(expectedRevision || '')) throw TypeError('An exact selected file revision is required.');
-      await files.rename(selected.path, target, expectedRevision); check();
+      await files.rename(selected.path, target, expectedRevision, ...revisionOptions(acceptedRevision)); check();
       return confirmed({status: 'moved', path: target, committed: true}, files.temporary ? 'Moved in this tab.' : 'Moved on the server.');
     },
     async remove({items}) {
       const deletedPaths = [];
       try {
         for (const item of items) {
-          check(); await files.remove(item.path, item.expectedRevision);
+          check(); await files.remove(item.path, item.expectedRevision, ...revisionOptions(item.acceptedRevision));
           // Record the acknowledgement before a close/session check. Never
           // retry an interrupted mutation whose server outcome is unknown.
           deletedPaths.push(item.path); check();
@@ -206,10 +215,10 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
         snapshot.release();
       }
     },
-    async download({path: value, expectedRevision}) {
+    async download({path: value, expectedRevision, acceptedRevision}) {
       const selected = entry(value); if (selected.directory) throw Error('Choose a file.');
       const result = await files.read(selected.path); check();
-      if (result.sha256 !== expectedRevision) throw Error('This file changed. Select it again before downloading.');
+      if (result.sha256 !== expectedRevision || (acceptedRevision !== undefined && result.acceptedRevision !== acceptedRevision)) throw Error('This file changed. Select it again before downloading.');
       return {name: selected.name, data: result.data, sha256: result.sha256};
     }
   };
@@ -242,12 +251,12 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
         if (typeof args.name !== 'string' || args.name.includes('/')) throw TypeError('A file or folder name is required.');
         destination = path((capturedDirectory ? capturedDirectory + '/' : '') + args.name);
       }
-      const targets = operation === 'remove' ? args.items : [{path: args.path ?? capturedDirectory, expectedRevision: args.expectedRevision ?? null}];
+      const targets = operation === 'remove' ? args.items : [{path: args.path ?? capturedDirectory, expectedRevision: args.expectedRevision ?? null, acceptedRevision:args.acceptedRevision}];
       // Every selected resource must be authorized before the first write.
       for (const target of targets) {
         if (await authorize(authority, Object.freeze({instanceId, sessionId, operation,
           directory: capturedDirectory, path: target.path, destination,
-          expectedRevision: target.expectedRevision})) !== true) throw Error('Files operation denied.');
+          expectedRevision: target.expectedRevision, ...(target.acceptedRevision !== undefined && {acceptedRevision:target.acceptedRevision})})) !== true) throw Error('Files operation denied.');
         check();
       }
       check();
