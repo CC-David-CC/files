@@ -31,6 +31,7 @@ test('unauthorized callers cannot invoke move',async()=>{
 
 test('a move uses the accepted revision captured before the destination dialog',async()=>{
  const {execute,calls}=fixture();
+ await execute('list',{});
  const acceptedRevision='00d21b6b-49b1-4fdd-b22f-a6e701abb019.7';
  await assert.rejects(execute('move',{path:'note.txt',destination:'folder/note.txt',expectedRevision:sha,acceptedRevision:null}),/accepted file revision/);
  assert.deepEqual(calls,[]);
