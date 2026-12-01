@@ -7,7 +7,7 @@ const conflictPath = 'notes.txt';
 const copyPath = 'notes (device copy).txt';
 const revision = 'selected-version';
 
-function fixture({writeError, existing, resolveError, snapshotError, allowed = true} = {}) {
+function fixture({writeError, receipt = {sha256}, existing, resolveError, snapshotError, allowed = true} = {}) {
   const calls = [];
   const files = {
     check() {},
@@ -15,7 +15,7 @@ function fixture({writeError, existing, resolveError, snapshotError, allowed = t
     async write(path, data, previous) {
       calls.push(['write', path, await data.text(), previous]);
       if (writeError) throw writeError;
-      return {sha256};
+      return receipt;
     },
     async version(path) { calls.push(['version', path]); return existing; }
   };
@@ -46,6 +46,21 @@ test('keep both uploads the exact device revision without overwriting the accoun
     ['resolve', '/'+conflictPath, 'server', revision],
     ['release']
   ]);
+});
+
+test('a generated project copy must confirm the selected device bytes before resolving the conflict', async () => {
+  const receipt = {representation:'generated', uploadSHA256:sha256, uploadBytes:12, sha256:'b'.repeat(64),
+    acceptedRevision:'abeef000-0000-4000-8000-000000000001.1'};
+  const saved = fixture({receipt});
+  const result = await saved.run();
+  assert.equal(result.status, 'resolved');
+  assert.equal(result.sha256, receipt.sha256);
+  const wrong = fixture({receipt:{...receipt, uploadSHA256:'c'.repeat(64)}});
+  await assert.rejects(wrong.run(), /verified/);
+  assert.equal(wrong.calls.some(([name]) => name === 'resolve'),false);
+  const lost = fixture({writeError:Object.assign(Error('Response lost'),{outcome:'unknown'}),existing:{sha256:receipt.sha256}});
+  await assert.rejects(lost.run(), /Response lost/);
+  assert.equal(lost.calls.some(([name]) => name === 'resolve'),false);
 });
 
 test('a stale conflict or unauthorized choice leaves the account and device versions alone', async () => {

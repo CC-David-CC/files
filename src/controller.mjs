@@ -1,3 +1,11 @@
+function confirmsSnapshot(receipt, snapshot) {
+  if (receipt?.representation === 'generated') {
+    return receipt.uploadSHA256 === snapshot.sha256 && receipt.uploadBytes === snapshot.data.size &&
+      typeof receipt.acceptedRevision === 'string' && /^[0-9a-f]{64}$/.test(receipt.sha256);
+  }
+  return receipt?.sha256 === snapshot.sha256;
+}
+
 /** Per-instance browsing state over a shared server-authoritative file service. */
 export function createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile = () => false, openConflictMirror, signal}) {
   if (!files || !instanceId || !sessionId || typeof authorize !== 'function' || typeof openFile !== 'function' || typeof activateFile !== 'function') throw TypeError('Explicit Files dependencies and target identities required.');
@@ -159,7 +167,7 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
               check();
               if (snapshot.sha256 !== item.sha256) throw Error('A device file changed while copying.');
               const receipt = await files.write(target, snapshot.data.slice(), null, {signal});
-              if (receipt?.sha256 !== item.sha256) throw Error('The saved file could not be verified.');
+              if (!confirmsSnapshot(receipt, snapshot)) throw Error('The saved file could not be verified.');
             } finally {
               snapshot.release();
             }
@@ -179,8 +187,7 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     async 'keep-both'({path: value, destination, expectedRevision}) {
       const mirror = await openConflictMirror();
       check();
-      // The new account file must contain this exact local conflict revision.
-      // Keep the source lease until the server write and receipt are confirmed.
+      // Keep the device revision until Files confirms its exact upload.
       const snapshot = await mirror.acquireSnapshot('/' + value, {expected: expectedRevision, signal});
       try {
         check();
@@ -199,7 +206,7 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
           receipt = existing;
         }
         check();
-        if (receipt?.sha256 !== snapshot.sha256) throw Error('The saved copy could not be verified. Refresh Files before trying again.');
+        if (!confirmsSnapshot(receipt, snapshot)) throw Error('The saved copy could not be verified. Refresh Files before trying again.');
         const result = {status: 'copied', path: destination, sha256: receipt.sha256, committed: true};
         try {
           // Resolve only the selected local revision, even if another tab edited
