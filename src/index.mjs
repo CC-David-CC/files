@@ -147,7 +147,7 @@ function useConflicts(openConflictMirror, directory, signal) {
   return listing?.directory === directory ? listing.entries : [];
 }
 
-function FilesView({controller, execute, signal, downloads, onRefresh, openChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
+function FilesView({controller, execute, signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const conflicts = useConflicts(openConflictMirror, state.directory, signal);
@@ -296,7 +296,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
         const selection = event.state?.selectedFiles || [];
         if (selection.length !== 1 || selection[0].isDir) throw Error('Select one file to open.');
         const item = await selected(event);
-        const choices = openChoices(item.path);
+        const choices = resolveOpenChoices ? await resolveOpenChoices(item) : openChoices(item.path);
         if (choices.length < 2 || signal.aborted) return;
         const opener = await ask({title:'Open '+item.name+' with',fieldLabel:'Application',choices,signal});
         if (opener !== null) await execute('open',{path:item.path,openWith:opener,expectedRevision:item.sha256,acceptedRevision:item.acceptedRevision});
@@ -377,7 +377,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus}, status));
 }
 
-export function mount({files, instanceId, sessionId, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, openChoices = () => [], pickMoveFolder, openConflictMirror}) {
+export function mount({files, instanceId, sessionId, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -388,7 +388,7 @@ export function mount({files, instanceId, sessionId, authority, authorize, openF
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  root.render(h(FilesView, {controller, execute, signal: abort.signal, downloads, onRefresh, openChoices, pickMoveFolder, openConflictMirror,
+  root.render(h(FilesView, {controller, execute, signal: abort.signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
     temporary: files.temporary === true, darkMode}));
   const ready = execute('list'); ready.catch(() => {});
   return Object.freeze({element, dispose, ready, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
