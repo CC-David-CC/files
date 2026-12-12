@@ -161,7 +161,7 @@ function useConflicts(openConflictMirror, directory, signal) {
   return listing?.directory === directory ? listing.entries : [];
 }
 
-function FilesView({controller, execute, signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
+function FilesView({controller, execute, commands, signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const conflicts = useConflicts(openConflictMirror, state.directory, signal);
@@ -272,6 +272,65 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
     if (chain.some(folder => folder.id === item.id)) return execute('list', {path: item.id === '/' ? '' : item.id});
     return execute('open', {path: item.id});
   }
+  async function reviewMove(item, requested = false) {
+    const selectDestination = pickMoveFolder && (async () => {
+      const folder = await pickMoveFolder(signal);
+      if (folder === null) return null;
+      return folder === '/' ? item.name : folder.slice(1) + '/' + item.name;
+    });
+    const destination = await ask({title: 'Move ' + item.name, fieldLabel: 'Destination path in My files', value: item.path,
+      selectDestination, confirmLabel: 'Move', signal,
+      description: requested ? 'An app command requested this move. Choose a destination and confirm, or cancel.' : undefined});
+    if (destination !== null && !signal.aborted) {
+      focusFileList();
+      return execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
+    }
+    return {status: 'cancelled', committed: false};
+  }
+  useEffect(() => {
+    if (!commands || signal.aborted) return;
+    function available() {
+      const current = controller.inspect();
+      if (current.busy || current.disposed || taskActive.current || signal.aborted) throw Error('Wait for Files to finish.');
+      return current;
+    }
+    const inspect = commands.register({
+      id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-move.',
+      parameters: {query: 'Optional part of the name, up to 120 characters'}
+    }, args => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'query') ||
+          (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 120))) throw TypeError('Use a name filter only.');
+      const {directory, entries, revision} = available();
+      const query = (args.query ?? '').trim().toLowerCase();
+      const matches = entries.filter(row => row.name.toLowerCase().includes(query));
+      return {directory, revision, total: matches.length, entries: matches.slice(0, 50).map(row => ({
+        name: row.name, path: row.path, directory: Boolean(row.directory)
+      }))};
+    });
+    const move = commands.register({
+      id: 'review-move', description: 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.',
+      parameters: {path: 'Path returned by inspect-folder', revision: 'Current Files view revision'}
+    }, async args => {
+      if (!args || typeof args.path !== 'string' || !Number.isSafeInteger(args.revision) ||
+          Object.keys(args).some(k => !['path', 'revision'].includes(k))) throw TypeError('Supply a file path and the inspected revision.');
+      const state = available();
+      if (state.revision !== args.revision || !state.entries.some(e => !e.directory && e.path === args.path)) {
+        throw Error('Inspect the current folder and choose an existing file.');
+      }
+      if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
+      taskActive.current = true;
+      setPending(true);
+      try {
+        const item = await execute('snapshot', {path: args.path});
+        if (signal.aborted || item.directory || document.querySelector('dialog[open]')) throw Error('Files is no longer ready to move this item.');
+        return await reviewMove(item, true);
+      } finally {
+        taskActive.current = false;
+        if (!signal.aborted) setPending(false);
+      }
+    });
+    return () => { inspect(); move(); };
+  }, [commands, controller, execute, signal, pickMoveFolder]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
     const list = browser.current?.querySelector('[role="list"]') ?? browser.current;
@@ -336,19 +395,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
           await execute('rename', {path: item.path, name, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
         }
       }
-      if (event.id === Move.id) {
-        const selectDestination = pickMoveFolder && (async () => {
-          const folder = await pickMoveFolder(signal);
-          if (folder === null) return null;
-          return folder === '/' ? item.name : folder.slice(1) + '/' + item.name;
-        });
-        const destination = await ask({title: 'Move ' + item.name, fieldLabel: 'Destination path in My files', value: item.path,
-          selectDestination, confirmLabel: 'Move', signal});
-        if (destination !== null && !signal.aborted) {
-          focusFileList();
-          await execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
-        }
-      }
+      if (event.id === Move.id) await reviewMove(item);
       if (event.id === Download.id) {
         const result = await execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision}); if (signal.aborted) return;
         const url = URL.createObjectURL(new Blob([result.data])), link = document.createElement('a'); link.href = url; link.download = result.name; link.hidden = true; document.body.append(link);
@@ -391,7 +438,7 @@ function FilesView({controller, execute, signal, downloads, onRefresh, openChoic
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus}, status));
 }
 
-export function mount({files, instanceId, sessionId, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
+export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -402,7 +449,7 @@ export function mount({files, instanceId, sessionId, authority, authorize, openF
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  root.render(h(FilesView, {controller, execute, signal: abort.signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
+  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
     temporary: files.temporary === true, darkMode}));
   const ready = execute('list'); ready.catch(() => {});
   return Object.freeze({element, dispose, ready, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
