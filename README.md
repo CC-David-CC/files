@@ -46,3 +46,7 @@ cover authority, no-transfer activation, misses, late races and invalid replies;
 the parent `tests/text_activation_browser.mjs` checks real Files/CodeMirror.
 
 A snapshot on a PostgreSQL-backed home also returns `acceptedRevision`, which identifies the file and its accepted revision number. Pass it with the selected `expectedRevision` (the SHA-256) to move, rename, remove, download or Open With. The desktop retains both values while a confirmation dialog is open. This protects a selection when another session restores identical bytes or replaces the file under the same name.
+
+## WebOS compatibility
+
+The 2026-12-12 local Desktop and Files preview passed in Chromium 141 on Intel UHD 620 at 390 and 1366 CSS pixels and on SwiftShader at 390, 820 and 1366. Narrow layouts used touch emulation. The window caption and task switcher identified the current folder. Upload, guest promotion, signed move, cancellation, reload and download worked on both renderers. No dedicated GPU was needed. The signed-in `inspect-folder` and `review-move` commands rejected invalid and stale moves, and the user confirmed the destination. Shared-folder permissions and simultaneous edits remain separate checks. See [the earlier phone test](docs/webos-qa/PHONE.md).
