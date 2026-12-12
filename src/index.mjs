@@ -68,7 +68,19 @@ function ask({title, value, choices, description, fieldLabel = 'Name', danger = 
     browse.textContent = 'Choose folder…';
     pickerError.hidden = true;
     pickerError.setAttribute('role', 'status');
-    form.append(browse, pickerError);
+    const summary = document.createElement('p');
+    summary.setAttribute('aria-live', 'polite');
+    summary.style.overflowWrap = 'anywhere';
+    function preview() {
+      const unchanged = input.value === value;
+      submit.disabled = unchanged || !input.value.trim();
+      summary.textContent = submit.disabled
+        ? 'Choose a different folder or edit the path below.'
+        : 'Move to My files → ' + input.value.split('/').join(' → ');
+    }
+    input.addEventListener('input', preview);
+    form.prepend(browse, pickerError, summary);
+    preview();
   }
   if (items) {
     const list = document.createElement('ul');
@@ -90,6 +102,7 @@ function ask({title, value, choices, description, fieldLabel = 'Name', danger = 
     const abort = () => finish(null); signal.addEventListener('abort', abort, {once: true}); cancel.addEventListener('click', () => finish(null));
     form.addEventListener('submit', e => {
       e.preventDefault();
+      if (submit.disabled) return;
       finish(choices ? new FormData(form).get('application') : (input ? input.value : true));
     });
     dialog.addEventListener('cancel', e => { e.preventDefault(); finish(null); });
@@ -110,7 +123,8 @@ function ask({title, value, choices, description, fieldLabel = 'Name', danger = 
         return;
       }
       input.value = destination;
-      input.focus();
+      input.dispatchEvent(new Event('input'));
+      (submit.disabled ? browse : submit).focus();
     });
     if (signal.aborted) return abort();
     try {
