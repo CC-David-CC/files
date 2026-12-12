@@ -50,3 +50,7 @@ A snapshot on a PostgreSQL-backed home also returns `acceptedRevision`, which id
 ## WebOS compatibility
 
 The 2026-12-12 local Desktop and Files preview passed in Chromium 141 on Intel UHD 620 at 390 and 1366 CSS pixels and on SwiftShader at 390, 820 and 1366. Narrow layouts used touch emulation. The window caption and task switcher identified the current folder. Upload, guest promotion, signed move, cancellation, reload and download worked on both renderers. No dedicated GPU was needed. The signed-in `inspect-folder` and `review-move` commands rejected invalid and stale moves, and the user confirmed the destination. Shared-folder permissions and simultaneous edits remain separate checks. See [the earlier phone test](docs/webos-qa/PHONE.md).
+
+### Files saved from another app
+
+If you open Files while Calculator is still syncing a session, the new file appears when the upload finishes. Files checks the folder with the server before showing a new entry. A pending upload, a conflict or an unconfirmed deletion never creates a row. Refresh remains available for manual checks. In a local Chromium 141 test, a delayed session appeared with a single listing request in each of five configurations across Intel UHD 620 and SwiftShader. Downloading the session confirmed the stored result.

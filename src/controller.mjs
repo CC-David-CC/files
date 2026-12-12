@@ -290,3 +290,28 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     dispose() { if (disposed) return; disposed = true; entries = []; listeners.clear(); }
   });
 }
+
+// Mirror notifications are hints. Only an authorized server listing supplies rows.
+// Track versions once per visible folder, including files we already see. A stale
+// mirror must not trigger repeated listings after a server rename or deletion.
+export function watchSyncedFiles() {
+  let folder;
+  let seen = new Map();
+  return (view, snapshot) => {
+    if (view.busy || view.disposed || !snapshot || view.directory !== snapshot.directory) return false;
+    if (view.directory !== folder) {
+      folder = view.directory;
+      seen.clear();
+    }
+    const listed = new Set(view.entries.map(item => item.name));
+    const next = new Map();
+    let refresh = false;
+    for (const item of snapshot.entries) {
+      if (item.directory || item.deleted || item.status !== 'synced') continue;
+      next.set(item.name, item.version);
+      if (!listed.has(item.name) && (!seen.has(item.name) || seen.get(item.name) !== item.version)) refresh = true;
+    }
+    seen = next;
+    return refresh;
+  };
+}

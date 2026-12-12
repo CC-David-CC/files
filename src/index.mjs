@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyActions, ChonkyIconName, CustomVisibilityState, defineFileAction} from '@samuelncui/chonky';
 import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
-import {createFilesController} from './controller.mjs';
+import {createFilesController, watchSyncedFiles} from './controller.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -135,7 +135,7 @@ function ask({title, value, choices, description, fieldLabel = 'Name', danger = 
   });
 }
 
-function useConflicts(openConflictMirror, directory, signal) {
+function useMirrorListing(openConflictMirror, directory, signal) {
   const [listing, setListing] = useState(null);
   useEffect(() => {
     if (!openConflictMirror) return;
@@ -145,7 +145,7 @@ function useConflicts(openConflictMirror, directory, signal) {
       try {
         const result = await mirror.list('/' + directory);
         if (active && !signal.aborted && request === revision) {
-          setListing({directory, entries: result.entries.filter(item => item.status === 'conflict')});
+          setListing({directory, entries: result.entries});
         }
       } catch {
         if (active && !signal.aborted && request === revision) setListing(null);
@@ -158,16 +158,30 @@ function useConflicts(openConflictMirror, directory, signal) {
     }).catch(() => { if (active && !signal.aborted) setListing(null); });
     return () => { active = false; unsubscribe?.(); };
   }, [openConflictMirror, directory, signal]);
-  return listing?.directory === directory ? listing.entries : [];
+  return listing?.directory === directory ? listing : null;
 }
 
 function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
-  const conflicts = useConflicts(openConflictMirror, state.directory, signal);
+  const mirror = useMirrorListing(openConflictMirror, state.directory, signal);
+  const conflicts = mirror?.entries.filter(item => item.status === 'conflict') ?? [];
+  const shouldRefresh = React.useMemo(watchSyncedFiles, [controller, state.directory]);
   const browser = useRef(null);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
   useEffect(() => controller.subscribe(setState), [controller]);
+  useEffect(() => {
+    if (!mirror || pending || state.busy || signal.aborted) return;
+    const timer = setTimeout(() => {
+      if (signal.aborted || taskActive.current || !shouldRefresh(controller.inspect(), mirror)) return;
+      // A save in another app may finish after Files first lists this directory.
+      // Use the normal permission and lifecycle checks. Never retry a write.
+      void execute('list').catch(error => {
+        if (!signal.aborted && error.name !== 'AbortError') setMessage('Could not update the folder. Select Refresh to retry.');
+      });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [controller, execute, mirror, pending, shouldRefresh, signal, state.busy]);
   // Report only the folder accepted by the controller, never a pending navigation.
   useEffect(() => {
     if (!signal.aborted) onDirectoryChange?.(state.directory);
