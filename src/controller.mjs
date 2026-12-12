@@ -41,9 +41,10 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       return Object.freeze({path: selected.path, expectedRevision: selected.directory ? null : item.expectedRevision, acceptedRevision:selected.directory ? undefined : item.acceptedRevision});
     }));
   }
-  async function refresh(destination = directory) {
+  async function refresh(destination = directory, mayApply = () => true) {
     if (destination !== '') path(destination);
     const listing = await files.list(destination); check();
+    if (!mayApply()) return {status: 'superseded'};
     if (!Array.isArray(listing.entries)) throw Error('Invalid account listing.');
     const next = listing.entries.map(item => ({...item, path: (destination ? destination + '/' : '') + item.name}));
     for (const item of next) path(item.path);
@@ -270,6 +271,11 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
         if (typeof args.name !== 'string' || args.name.includes('/')) throw TypeError('A file or folder name is required.');
         destination = path((capturedDirectory ? capturedDirectory + '/' : '') + args.name);
       }
+      // A mirror hint requests only the visible folder. It must never lock the
+      // browser, change folders, erase an error, or replace a newer response.
+      const background = operation === 'list' && args.ifIdle === true;
+      const capturedRevision = revision;
+      if (background && args.path !== undefined) throw Error('Only the current folder can be refreshed in the background.');
       const targets = operation === 'remove' ? args.items : [{path: args.path ?? capturedDirectory, expectedRevision: args.expectedRevision ?? null, acceptedRevision:args.acceptedRevision}];
       // Every selected resource must be authorized before the first write.
       for (const target of targets) {
@@ -279,6 +285,15 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
         check();
       }
       check();
+      if (background) {
+        const current = () => !busy && !disposed && revision === capturedRevision && directory === capturedDirectory;
+        if (!current()) return {status: 'superseded'};
+        try { return await refresh(capturedDirectory, current); }
+        catch (failure) {
+          if (!current()) return {status: 'superseded'};
+          throw failure;
+        }
+      }
       // Folder-relative writes must not drift to a different resource while
       // an asynchronous permission decision is pending.
       if (directory !== capturedDirectory) throw Error('Files folder changed while authorization was pending.');

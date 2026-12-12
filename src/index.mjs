@@ -176,7 +176,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
       if (signal.aborted || taskActive.current || !shouldRefresh(controller.inspect(), mirror)) return;
       // A save in another app may finish after Files first lists this directory.
       // Use the normal permission and lifecycle checks. Never retry a write.
-      void execute('list').catch(error => {
+      void execute('list', {ifIdle: true}).catch(error => {
         if (!signal.aborted && error.name !== 'AbortError') setMessage('Could not update the folder. Select Refresh to retry.');
       });
     }, 120);
