@@ -161,13 +161,17 @@ function useConflicts(openConflictMirror, directory, signal) {
   return listing?.directory === directory ? listing.entries : [];
 }
 
-function FilesView({controller, execute, commands, signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
+function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const conflicts = useConflicts(openConflictMirror, state.directory, signal);
   const browser = useRef(null);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
   useEffect(() => controller.subscribe(setState), [controller]);
+  // Report only the folder accepted by the controller, never a pending navigation.
+  useEffect(() => {
+    if (!signal.aborted) onDirectoryChange?.(state.directory);
+  }, [onDirectoryChange, signal, state.directory]);
   useEffect(() => {
     // External files dropped outside an upload target must not navigate away
     // from the desktop. Internal Chonky movement remains disabled.
@@ -438,7 +442,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus}, status));
 }
 
-export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
+export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -449,7 +453,7 @@ export function mount({files, instanceId, sessionId, commands, authority, author
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
+  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
     temporary: files.temporary === true, darkMode}));
   const ready = execute('list'); ready.catch(() => {});
   return Object.freeze({element, dispose, ready, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
