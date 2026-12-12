@@ -59,6 +59,18 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     }
     return result;
   }
+  async function relocate(action, source, destination, revision, acceptedRevision) {
+    try {
+      await files.rename(source, destination, revision, ...revisionOptions(acceptedRevision));
+    } catch (failure) {
+      if (failure.status !== 409 || failure.outcome === 'unknown' || failure.committed) throw failure;
+      const reason = action === 'move'
+        ? 'File not moved. Select Refresh, check the latest file and choose an unused destination.'
+        : 'File not renamed. Select Refresh, check the latest file and choose an unused name.';
+      throw Object.assign(Error('Revision conflict. ' + reason, {cause: failure}), {status: 409});
+    }
+    check();
+  }
   const ops = {
     list: ({path: destination = directory}) => refresh(destination),
     async snapshot({path: value}) {
@@ -101,14 +113,14 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       if (typeof name !== 'string' || name.includes('/')) throw TypeError('A filename is required.');
       if (!/^[0-9a-f]{64}$/.test(expectedRevision || '')) throw TypeError('An exact selected file revision is required.');
       const destination = path((directory ? directory + '/' : '') + name);
-      await files.rename(selected.path, destination, expectedRevision, ...revisionOptions(acceptedRevision)); check(); return confirmed({status: 'renamed', path: destination, committed: true}, files.temporary ? 'Renamed in this tab.' : 'Renamed on the server.');
+      await relocate('rename', selected.path, destination, expectedRevision, acceptedRevision); return confirmed({status: 'renamed', path: destination, committed: true}, files.temporary ? 'Renamed in this tab.' : 'Renamed on the server.');
     },
     async move({path: value, destination, expectedRevision, acceptedRevision}) {
       const selected = entry(value); if (selected.directory) throw Error('Folder moves are not enabled yet.');
       const target = path(destination);
       if (target === selected.path) throw Error('Choose a different destination.');
       if (!/^[0-9a-f]{64}$/.test(expectedRevision || '')) throw TypeError('An exact selected file revision is required.');
-      await files.rename(selected.path, target, expectedRevision, ...revisionOptions(acceptedRevision)); check();
+      await relocate('move', selected.path, target, expectedRevision, acceptedRevision);
       return confirmed({status: 'moved', path: target, committed: true}, files.temporary ? 'Moved in this tab.' : 'Moved on the server.');
     },
     async remove({items}) {

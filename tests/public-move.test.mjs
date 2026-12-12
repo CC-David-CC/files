@@ -38,3 +38,31 @@ test('a move uses the accepted revision captured before the destination dialog',
  await execute('move',{path:'note.txt',destination:'folder/note.txt',expectedRevision:sha,acceptedRevision});
  assert.deepEqual(calls,[['note.txt','folder/note.txt',sha,{previousRevision:acceptedRevision}]]);
 });
+
+for (const operation of ['move', 'rename']) {
+  test(operation + ' conflict provides the same recovery instructions to the UI and command', async () => {
+    const failure = Object.assign(Error('Reload before saving'), {status:409});
+    const {controller, execute, calls} = fixture({failure});
+    await execute('list', {});
+    const target = operation === 'move' ? {destination:'folder/note.txt'} : {name:'new.txt'};
+    await assert.rejects(execute(operation, {path:'note.txt', expectedRevision:sha, ...target}), error => {
+      assert.equal(error.status, 409);
+      assert.equal(error.cause, failure);
+      assert.equal(error.message, controller.inspect().error);
+      assert.match(error.message, operation === 'move' ? /not moved.*Refresh.*destination/ : /not renamed.*Refresh.*name/);
+      assert.doesNotMatch(error.message, /before saving/);
+      return true;
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(controller.inspect().entries[0].path, 'note.txt');
+  });
+}
+
+test('an unknown outcome never claims the file stayed in place', async () => {
+  const failure = Object.assign(Error('Connection interrupted'), {status:409, outcome:'unknown'});
+  const {controller, execute} = fixture({failure});
+  await execute('list', {});
+  await assert.rejects(execute('move', {path:'note.txt', destination:'folder/note.txt', expectedRevision:sha}), e => e === failure);
+  assert.match(controller.inspect().error, /Check the server/);
+  assert.doesNotMatch(controller.inspect().error, /not moved/);
+});
