@@ -105,3 +105,34 @@
 .webos-files-conflicts li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
 .webos-files-conflicts li span{overflow-wrap:anywhere}
 .webos-files-conflicts button{flex:none;min-height:44px}
+
+.webos-files-status { overflow-wrap: anywhere; }
+.webos-files-collision {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  background: var(--files-raised);
+  border-bottom: 1px solid var(--files-border);
+  max-height: 35%;
+  overflow: auto;
+}
+.webos-files-collision span { flex: 1 1 200px; overflow-wrap: anywhere; }
+.webos-files-collision button {
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--files-surface);
+  color: var(--files-text);
+  border: 1px solid var(--files-border);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+.webos-files .webos-files-toolbar button[aria-label="Share a copy"] > [data-chonky-toolbar-label] {
+  display: inline;
+}
+.webos-files-dialog p { overflow-wrap: anywhere; white-space: pre-line; }
+.webos-files-dialog form > div { flex-wrap: wrap; }
+.webos-files-dialog button { min-height: 44px; }
+.webos-files-dialog input { min-width: 0; }

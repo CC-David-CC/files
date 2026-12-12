@@ -1,5 +1,17 @@
 # Files
 
+## Send or receive a copy
+
+1. Open **System Tools → Files** and select one saved file. Choose **Share a copy** on the toolbar or in the file menu. The review opens with **Cancel** focused. Press Escape to leave.
+2. On a supported device, **Choose app…** opens the picker for the app and recipient. Check that app for delivery. If this browser or file type cannot use the device picker, **Download copy** saves a local copy for you to send separately. Nothing downloads on cancellation.
+3. To receive a file, save the attachment on your device, open the destination folder in Files and choose **Upload**. If the name conflicts, choose **Save a separate copy…** and check the suggested name. **Save copy** creates a new file. **Dismiss** leaves the existing file alone. A batch stops at the first conflict. Select any remaining files again.
+
+Only the saved version travels. A sent copy cannot be recalled. It gives the recipient no access to your folders or later edits. Files has no shared-folder invitation or inbox. Guest uploads stay in this tab unless you register before leaving.
+
+A signed-in assistant can request the same review with `review-share` using the exact `path` and view `revision` from `inspect-folder`. The command accepts no destination, recipient or automatic confirmation. You choose whether to prepare the file, use a device app or download it. Both paths check the selected revision through the existing download operation. The command returns only a status of `cancelled`, `handed-off` or `download-started`. Delivery still depends on the receiving app. Stale selections and folders are refused.
+
+## Storage and desktop integration
+
 An independently owned Chonky/React file-browser view. The historical `apps/system/files/` baseline, its tests, mirror features and dependency patch provenance remain preserved. The public `@webos/files` package uses the same pinned Chonky 0.3.10 and React 19.2.0 libraries with a new explicit server-authoritative domain controller. It does not load the old mirror/guest interface or report local browser writes as account saves.
 
 Synchronous `mount` requires the shared Storage service, exact instance/session identities, an opaque caller authority and authorizer, and an `openFile` callback. Async `ready` reports the initial real server listing. UI and the public `execute` interface call the same controller. Ordinary inspection returns browsing metadata, not credentials or file bytes. Closing a Files view disposes its UI and downloads, retaining the shared Storage service.
@@ -54,3 +66,17 @@ The 2026-12-12 local Desktop and Files preview passed in Chromium 141 on Intel U
 ### Files saved from another app
 
 If you open Files while Calculator is still syncing a session, the new file appears when the upload finishes. Files checks the folder with the server before showing a new entry. A pending upload, a conflict or an unconfirmed deletion never creates a row. Refresh remains available for manual checks. In a local Chromium 141 test, a delayed session appeared with a single listing request in each of five configurations across Intel UHD 620 and SwiftShader. Downloading the session confirmed the stored result.
+
+### Copy exchange checks
+
+The local Chromium 141 rehearsal used two temporary SQLite accounts, a second sender session and a guest. It compared exact downloaded bytes, uploaded them through the recipient's picker and checked both files again after signing back in. A file replaced during download review was refused. Intel UHD 620 at 390 and 1366 CSS pixels and SwiftShader at 390, 820 and 1366 passed. The narrow layouts used touch emulation. The checks include keyboard cancellation, command validation, unavailable sharing, an unsupported file type and device cancellation. The device picker was simulated. Real device delivery, physical phones, other browsers and PostgreSQL were outside this rehearsal.
+
+To repeat, run from the Files repository with Python Playwright and Chromium installed. Use a built WebOS development viewer containing this Files package and a Python environment that can run the parent's backend. Set `WEBOS`, `VIEWER` and `QA` to the parent checkout, viewer and a private report directory outside the checkout and web roots. Supply `--python` for a separate backend Python interpreter or launcher.
+
+```sh
+node --test tests/*.test.mjs
+python3 tests/share_copy.py --server "$WEBOS/scripts/run_development.py" --viewer "$VIEWER" --output "$QA" --renderer software --widths 390 820 1366
+python3 tests/share_copy.py --server "$WEBOS/scripts/run_development.py" --viewer "$VIEWER" --output "$QA" --renderer gpu --widths 390 1366
+```
+
+The script starts the loopback development server on an ephemeral port and deletes its temporary account state on exit. It blocks external browser requests, uses the saved Desktop preference for dismissed guest maps and writes masked screenshots and a JSON report to the private output directory. For a partial build, `--overlay` can point to a second viewer root containing the new `assets/desktop/apps.json` and its matching Files package.

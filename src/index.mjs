@@ -22,6 +22,7 @@ const Open = {
 const Rename = defineFileAction({id: 'webos_rename', ...singleFileAction, button: {name: 'Rename', toolbar: true, contextMenu: true, icon: ChonkyIconName.text}});
 const Move = defineFileAction({id: 'webos_move', ...singleFileAction, button: {name: 'Move', toolbar: true, contextMenu: true, icon: ChonkyIconName.folder}});
 const Download = defineFileAction({id: 'webos_download', ...singleFileAction, button: {name: 'Download', toolbar: true, contextMenu: true, icon: ChonkyIconName.download}});
+const Share = defineFileAction({id: 'webos_share_copy', ...singleFileAction, button: {name: 'Share a copy', toolbar: true, contextMenu: true}});
 const openWithAction = openChoices => defineFileAction({
   id:'webos_open_with', ...singleFileAction,
   customVisibility:state=>hasSingleFile(state) && openChoices(state.selectedFiles[0].id).length>1
@@ -30,7 +31,7 @@ const openWithAction = openChoices => defineFileAction({
 });
 const Remove = defineFileAction({id: 'webos_remove', requiresSelection: true, hotkeys: ['delete'], button: {name: 'Delete', toolbar: true, contextMenu: true, icon: ChonkyIconName.trash}});
 
-function ask({title, value, choices, description, fieldLabel = 'Name', danger = false, items, signal, selectDestination, confirmLabel, cancelLabel = 'Cancel'}) {
+function ask({title, value, validate, choices, description, fieldLabel = 'Name', danger = false, items, signal, selectDestination, confirmLabel, cancelLabel = 'Cancel'}) {
   if (signal.aborted) return Promise.resolve(null);
   const dialog = document.createElement('dialog'), form = document.createElement('form'), heading = document.createElement('h2'), actions = document.createElement('div');
   const input = !choices && value !== undefined ? document.createElement('input') : null;
@@ -60,6 +61,11 @@ function ask({title, value, choices, description, fieldLabel = 'Name', danger = 
     label.textContent = fieldLabel;
     input.value = value;
     input.required = true; label.append(input); form.append(label);
+    if (validate) {
+      const check = () => input.setCustomValidity(validate(input.value));
+      input.addEventListener('input', check);
+      check();
+    }
   }
   const browse = selectDestination ? document.createElement('button') : null;
   const pickerError = browse ? document.createElement('p') : null;
@@ -164,6 +170,8 @@ function useMirrorListing(openConflictMirror, directory, signal) {
 function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
+  const [collision, setCollision] = useState(null);
+  useEffect(() => setCollision(null), [state.directory]);
   const mirror = useMirrorListing(openConflictMirror, state.directory, signal);
   const conflicts = mirror?.entries.filter(item => item.status === 'conflict') ?? [];
   const shouldRefresh = React.useMemo(watchSyncedFiles, [controller, state.directory]);
@@ -201,7 +209,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
   async function task(action) {
     if (signal.aborted) return;
     if (taskActive.current || controller.inspect().busy) { setMessage('Wait for the current Files operation to finish, then try again.'); return; }
-    taskActive.current = true; setPending(true); setMessage('');
+    taskActive.current = true; setPending(true); setMessage(''); setCollision(null);
     try { await action(); }
     catch (error) { if (!signal.aborted) setMessage(error.message + (error.outcome === 'unknown' ? ' The server outcome is unknown; refresh before retrying.' : '')); }
     finally { taskActive.current = false; if (!signal.aborted) setPending(false); }
@@ -236,6 +244,39 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     });
   }
   const conflictFocus = useRef(null);
+  async function importFile(file, directory, name = file.name) {
+    try {
+      return await execute('import', {name, blob: new Blob([file]), expectedDirectory: directory});
+    } catch (error) {
+      if (!signal.aborted && error.outcome !== 'unknown' && !error.committed &&
+          (error.status === 409 || /already exists/i.test(error.message)) &&
+          controller.inspect().directory === directory) {
+        setCollision({file, directory, name});
+        throw Error('A file or folder with this name may already exist. Choose a different name or dismiss the conflict.');
+      }
+      throw error;
+    }
+  }
+  function saveSeparately() {
+    const {file, directory, name} = collision;
+    void task(async () => {
+      const entries = new Set(controller.inspect().entries.map(row => row.name));
+      const dot = Math.max(0, name.lastIndexOf('.'));
+      const stem = dot ? name.slice(0, dot) : name;
+      const ext = dot ? name.slice(dot) : '';
+      let proposed = stem + ' (copy)' + ext;
+      for (let n = 2; entries.has(proposed); n++) proposed = stem + ' (copy ' + n + ')' + ext;
+      const chosen = await ask({title: 'Save a separate copy', fieldLabel: 'New filename',
+        value: proposed, confirmLabel: 'Save copy', signal,
+        validate: value => !value.trim() || value.startsWith('.') || /[\\/]/.test(value)
+          ? 'Enter a filename without a leading dot or a slash.'
+          : entries.has(value) || value === name ? 'Choose an unused name.' : '',
+        description: 'Keep ' + name + ' unchanged. Save the uploaded file in ' + (directory || 'My files') + ' under another name.'});
+      if (signal.aborted) return;
+      if (chosen === null) { setMessage('Copy cancelled. Choose Upload to select another file.'); return; }
+      await importFile(file, directory, chosen);
+    });
+  }
   function uploadFiles(selected, directory) {
     if (!selected.length) { setMessage('No files selected.'); return; }
     void task(async () => {
@@ -245,7 +286,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
           if (signal.aborted) return;
           if (file.size > 128 * 1024 * 1024) throw Error('Files are limited to 128 MiB.');
           setMessage('Uploading ' + (completed + 1) + ' of ' + selected.length + ': ' + file.name + '…');
-          await execute('import', {name: file.name, blob: new Blob([file]), expectedDirectory: directory}); completed++;
+          await importFile(file, directory); completed++;
         }
         if (!signal.aborted) setMessage('Saved ' + completed + (completed === 1 ? ' file' : ' files') + (temporary ? ' in this tab.' : ' to your account.'));
       } catch (error) { throw Object.assign(Error((completed ? completed + ' files saved before upload stopped. ' : '') + error.message), {outcome: error.outcome}); }
@@ -254,6 +295,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
   function beginUpload() {
     if (taskActive.current || controller.inspect().busy || signal.aborted) { setMessage('Wait for the current Files operation to finish, then try again.'); return; }
     if (uploadTarget.current !== null) return;
+    setCollision(null);
     uploadTarget.current = controller.inspect().directory;
     setMessage('Choose files to upload to ' + (uploadTarget.current || 'My files') + '.');
     try {
@@ -290,6 +332,64 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     if (chain.some(folder => folder.id === item.id)) return execute('list', {path: item.id === '/' ? '' : item.id});
     return execute('open', {path: item.id});
   }
+  async function readCopy(item) {
+    return execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision});
+  }
+  function downloadCopy(result) {
+    if (signal.aborted) return;
+    const url = URL.createObjectURL(new Blob([result.data])), link = document.createElement('a');
+    link.href = url; link.download = result.name; link.hidden = true; document.body.append(link);
+    const timer = setTimeout(() => { URL.revokeObjectURL(url); downloads.delete(url); }, 60000);
+    downloads.set(url, timer);
+    try { link.click(); setMessage('Download started: ' + result.name); } finally { link.remove(); }
+  }
+  async function reviewShare(item, requested = false) {
+    const cancel = () => {
+      if (!signal.aborted) setMessage('Sharing cancelled.');
+      return {status: 'cancelled'};
+    };
+    const name = item.name, title = 'Share a copy of ' + name + '?';
+    const folder = ['My files', ...item.path.split('/').slice(0, -1)].join(' → ');
+    const intro = (requested ? 'An app command requested this copy.\n\n' : '') +
+      'Send one saved copy from ' + folder + '. No later edits or folder access. ' +
+      'You cannot recall a sent copy.';
+    const download = async (reason, prepared) => {
+      const ok = await ask({title, signal, confirmLabel: 'Download copy',
+        description: intro + '\n\n' + reason + ' Download it to send with another app. In Files, the recipient chooses Upload.'});
+      if (!ok || signal.aborted) return cancel();
+      const result = prepared ?? await readCopy(item);
+      if (signal.aborted) return cancel();
+      downloadCopy(result);
+      return {status: 'download-started'};
+    };
+    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+      return download('This browser cannot share directly.');
+    }
+    if (requested && !await ask({title, signal, description: intro, confirmLabel: 'Prepare copy'})) return cancel();
+    const result = await readCopy(item);
+    if (signal.aborted) return cancel();
+    if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
+    // Preparing the snapshot before the final button keeps device sharing in the user gesture.
+    const types = {txt:'text/plain', csv:'text/csv', pdf:'application/pdf', jpg:'image/jpeg',
+      jpeg:'image/jpeg', png:'image/png', webp:'image/webp', gif:'image/gif', mp3:'audio/mpeg', mp4:'video/mp4'};
+    const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+    const type = Object.hasOwn(types, extension) ? types[extension] : 'application/octet-stream';
+    const payload = {files: [new File([result.data], name, {type})]};
+    let supported = false;
+    try { supported = navigator.canShare(payload); } catch { /* Fall back to an explicit download choice. */ }
+    if (!supported) return download('Device sharing is unavailable for this file.', result);
+    const ok = await ask({title, signal, confirmLabel: 'Choose app…',
+      description: intro + '\n\nChoose the app and recipient on this device.'});
+    if (!ok || signal.aborted) return cancel();
+    try {
+      await navigator.share(payload);
+      if (!signal.aborted) setMessage('Copy handed to this device. Check the receiving app for delivery.');
+      return {status: 'handed-off'};
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') return cancel();
+      return download('The device did not confirm sharing. Check for delivery before sending again.', result);
+    }
+  }
   async function reviewMove(item, requested = false) {
     const selectDestination = pickMoveFolder && (async () => {
       const folder = await pickMoveFolder(signal);
@@ -313,7 +413,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
       return current;
     }
     const inspect = commands.register({
-      id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-move.',
+      id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-move and review-share.',
       parameters: {query: 'Optional part of the name, up to 120 characters'}
     }, args => {
       if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'query') ||
@@ -325,29 +425,32 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
         name: row.name, path: row.path, directory: Boolean(row.directory)
       }))};
     });
-    const move = commands.register({
-      id: 'review-move', description: 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.',
-      parameters: {path: 'Path returned by inspect-folder', revision: 'Current Files view revision'}
-    }, async args => {
-      if (!args || typeof args.path !== 'string' || !Number.isSafeInteger(args.revision) ||
-          Object.keys(args).some(k => !['path', 'revision'].includes(k))) throw TypeError('Supply a file path and the inspected revision.');
-      const state = available();
-      if (state.revision !== args.revision || !state.entries.some(e => !e.directory && e.path === args.path)) {
-        throw Error('Inspect the current folder and choose an existing file.');
-      }
-      if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
-      taskActive.current = true;
-      setPending(true);
-      try {
-        const item = await execute('snapshot', {path: args.path});
-        if (signal.aborted || item.directory || document.querySelector('dialog[open]')) throw Error('Files is no longer ready to move this item.');
-        return await reviewMove(item, true);
-      } finally {
-        taskActive.current = false;
-        if (!signal.aborted) setPending(false);
-      }
-    });
-    return () => { inspect(); move(); };
+    function registerReview(id, description, review) {
+      return commands.register({id, description,
+        parameters: {path: 'Path returned by inspect-folder', revision: 'Current Files view revision'}
+      }, async args => {
+        if (!args || Array.isArray(args) || typeof args.path !== 'string' || !Number.isSafeInteger(args.revision) ||
+            Object.keys(args).some(k => !['path', 'revision'].includes(k))) throw TypeError('Supply a file path and the inspected revision.');
+        const state = available();
+        if (state.revision !== args.revision || !state.entries.some(e => !e.directory && e.path === args.path)) {
+          throw Error('Inspect the current folder and choose an existing file.');
+        }
+        if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
+        taskActive.current = true;
+        setPending(true); setMessage(''); setCollision(null);
+        try {
+          const item = await execute('snapshot', {path: args.path});
+          if (signal.aborted || item.directory || document.querySelector('dialog[open]')) throw Error('Files is no longer ready to review this item.');
+          return await review(item, true);
+        } finally {
+          taskActive.current = false;
+          if (!signal.aborted) setPending(false);
+        }
+      });
+    }
+    const move = registerReview('review-move', 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.', reviewMove);
+    const share = registerReview('review-share', 'Ask the user to review a single saved copy. Only the user can choose a device app or start a download.', reviewShare);
+    return () => { inspect(); move(); share(); };
   }, [commands, controller, execute, signal, pickMoveFolder]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
@@ -376,7 +479,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     if (event.id === Upload.id) { beginUpload(); return; }
     // Chonky's parent-arrow action already dispatches OpenFiles for the
     // breadcrumb parent. Handle that result once, not both notifications.
-    if (![ChonkyActions.OpenFiles.id, NewFolder.id, Rename.id, Move.id, Remove.id, Download.id, OpenWith.id].includes(event.id)) return;
+    if (![ChonkyActions.OpenFiles.id, NewFolder.id, Rename.id, Move.id, Remove.id, Download.id, Share.id, OpenWith.id].includes(event.id)) return;
     await task(async () => {
       if (event.id === ChonkyActions.OpenFiles.id) {
         const item = event.payload?.targetFile || event.payload?.files?.[0];
@@ -414,12 +517,8 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
         }
       }
       if (event.id === Move.id) await reviewMove(item);
-      if (event.id === Download.id) {
-        const result = await execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision}); if (signal.aborted) return;
-        const url = URL.createObjectURL(new Blob([result.data])), link = document.createElement('a'); link.href = url; link.download = result.name; link.hidden = true; document.body.append(link);
-        const timer = setTimeout(() => { URL.revokeObjectURL(url); downloads.delete(url); }, 60000); downloads.set(url, timer);
-        try { link.click(); setMessage('Download started: ' + result.name); } finally { link.remove(); }
-      }
+      if (event.id === Share.id) await reviewShare(item);
+      if (event.id === Download.id) downloadCopy(await readCopy(item));
     });
   }
   const status = message || state.error || (state.busy || pending ? (temporary ? 'Working…' : 'Working with the server…') : state.notice || (temporary ? 'Temporary files in this tab. Register to keep them before reloading or leaving.' : 'Showing account files from the server.'));
@@ -437,6 +536,11 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
         await execute('list');
         if (!signal.aborted) await onRefresh?.();
       })}, 'Refresh')),
+    collision && !pending && !state.busy && collision.directory === state.directory &&
+      h('div', {className: 'webos-files-collision'},
+        h('span', {role: 'status'}, 'Upload stopped. Try a different name for ' + collision.name + '.'),
+        h('button', {type: 'button', onClick: saveSeparately}, 'Save a separate copy…'),
+        h('button', {type: 'button', onClick: () => { setCollision(null); setMessage('Upload cancelled.'); }}, 'Dismiss')),
     conflicts.length > 0 && h('section', {className: 'webos-files-conflicts', 'aria-label': 'Sync conflicts'},
       h('strong', null, 'Sync conflicts'),
       h('ul', null, conflicts.map(item => h('li', {key: item.path},
@@ -448,7 +552,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
       h(FileBrowser, {files, folderChain: chain, onFileAction: action, darkMode,
-        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
+        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
         h(FileNavbar),
         h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline'}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
