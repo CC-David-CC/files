@@ -370,3 +370,49 @@ export function createSyncedListingRefresh(execute, recheck) {
     }
   };
 }
+
+// Direct server saves (for example, a PDF saved under another name) do not
+// pass through the offline mirror. A notification can only invalidate the
+// current list. Never trust it to supply a row, revision or file contents.
+export function createAccountFolderRefresh(controller, execute, signal) {
+  let queued = null, running = false, timer = null;
+  function schedule() {
+    if (!queued || running || timer !== null || signal.aborted) return;
+    const view = controller.inspect();
+    if (view.disposed || queued.directory !== view.directory) { queued = null; return; }
+    if (view.busy) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      const current = controller.inspect();
+      if (!queued || current.disposed || signal.aborted) return;
+      if (queued.directory !== current.directory) { queued = null; return; }
+      if (current.busy) return;
+      const request = queued;
+      queued = null;
+      running = true;
+      try {
+        const result = await execute('list', {ifIdle:true});
+        if (result?.status === 'superseded' && !queued && !request.retried) {
+          queued = {directory:request.directory, retried:true};
+        }
+      } catch {
+        // A failed read leaves the last confirmed rows intact. A user may
+        // still choose Refresh. Never retry a denied request automatically.
+      } finally {
+        running = false;
+        schedule();
+      }
+    }, 80);
+  }
+  const unsubscribe = controller.subscribe(schedule);
+  signal.addEventListener('abort', () => {
+    unsubscribe();
+    clearTimeout(timer);
+    queued = null;
+  }, {once:true});
+  return directory => {
+    if (signal.aborted || controller.inspect().directory !== directory) return;
+    queued = {directory, retried:false};
+    schedule();
+  };
+}

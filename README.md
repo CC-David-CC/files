@@ -67,6 +67,26 @@ The 2026-12-12 local Desktop and Files preview passed in Chromium 141 on Intel U
 
 If you open Files while Calculator is still syncing a session, the new file appears when the upload finishes. Files checks the folder with the server before showing a new entry. A pending upload, a conflict or an unconfirmed deletion never creates a row. Refresh remains available for manual checks. In a local Chromium 141 test, a delayed session appeared with a single listing request in each of five configurations across Intel UHD 620 and SwiftShader. Downloading the session confirmed the stored result.
 
+### Check changes on this device
+
+When signed in, the rows in My files show the last account listing. An editor
+can have newer changes in this browser. Check the number pending above the
+list. The warning names pending items in this folder when available. Totals
+cover all folders for this account on this device, including pending deletions.
+Downloads and sharing use the account version. A check time describes the last
+completed scan. It cannot confirm edits made after that check.
+
+Keep the browser open until changes are confirmed. Follow any connection or
+storage advice, then choose **Refresh** to recheck the list and device status.
+The background service handles retries. Review conflicts in the affected folder
+before choosing **Keep both** or **Cancel deletion**. Guest files remain in the
+current tab.
+
+A signed-in assistant can use `inspect-sync` with no parameters. Its read-only
+result contains `pending`, `conflicts`, `lastSynced` (milliseconds since the
+Unix epoch, or null) and an error category or null. Unknown counts are null.
+This command returns no filenames or raw errors and cannot start a transfer.
+
 ### Copy exchange checks
 
 The local Chromium 141 rehearsal used two temporary SQLite accounts, a second sender session and a guest. It compared exact downloaded bytes, uploaded them through the recipient's picker and checked both files again after signing back in. A file replaced during download review was refused. Intel UHD 620 at 390 and 1366 CSS pixels and SwiftShader at 390, 820 and 1366 passed. The narrow layouts used touch emulation. The checks include keyboard cancellation, command validation, unavailable sharing, an unsupported file type and device cancellation. The device picker was simulated. Real device delivery, physical phones, other browsers and PostgreSQL were outside this rehearsal.
@@ -92,3 +112,19 @@ check, Files checks the same folder once more after it becomes idle. This
 requires the newly synced file to still be missing from the list. Each check
 uses the current session's normal listing permission. A failed request needs
 manual Refresh. Files never repeats a download, upload or other user action.
+
+## WebOS desktop checks on December 13, 2026
+
+The selected name and extension stay visible on small screens. After an
+account save in Text Editor or PdfCraft, an open Files window in that same
+folder checks for the new revision. A foreground operation gets priority.
+If a network check fails, use **Refresh** after reconnecting.
+
+Checks covered both original and edited bytes, returning to Files, device
+status and the signed-in `inspect-sync` command. Delayed upload tests used
+a local account with an intentionally held response.
+
+These workflows passed in Chromium 141 with Intel UHD 620 graphics and with
+SwiftShader software rendering. Tests used 1366 px desktop and emulated
+390 px touch layouts on both renderers, plus an 820 px software layout.
+Physical phone testing and broader compatibility remain open.

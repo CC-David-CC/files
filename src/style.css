@@ -48,7 +48,7 @@
 }
 
 /* Keep the primary action readable when Chonky hides other toolbar labels. */
-.webos-files .webos-files-toolbar button[aria-label="Open"] > [data-chonky-toolbar-label] {
+.webos-files .webos-files-toolbar button:is([aria-label="Open"], [aria-label="Download"], [aria-label="Move"], [aria-label="Rename"]) > [data-chonky-toolbar-label] {
   display: inline;
 }
 @media (pointer: coarse) {
@@ -136,3 +136,31 @@
 .webos-files-dialog form > div { flex-wrap: wrap; }
 .webos-files-dialog button { min-height: 44px; }
 .webos-files-dialog input { min-width: 0; }
+
+.webos-files-sync-label {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.webos-files-sync {
+  flex: 0 1 auto;
+  max-height: 22%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--files-border);
+  border-inline-start: 4px solid light-dark(#956100, #ffcc70);
+  background: var(--files-raised);
+  line-height: 1.4;
+}
+.webos-files-sync bdi { font-weight: 600; }
+
+.webos-files-selected {
+  max-height: 4.2em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  color: var(--files-text);
+}
+.webos-files-selected bdi { font-weight: 600; }

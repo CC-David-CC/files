@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFilesController, createSyncedListingRefresh} from '../src/controller.mjs';
+import {createFilesController, createSyncedListingRefresh, createAccountFolderRefresh} from '../src/controller.mjs';
 
 const source = {name:'Plot.csv'};
 const rows = {name:'Rows.csv', status:'synced', version:'one'};
@@ -163,3 +163,54 @@ test('failed listings stay manual, even if the mirror repeats the hint', async (
   assert.equal(app.listings, 2);
   assert.equal(app.rechecks, 0);
 });
+
+test('a confirmed server save in the current folder schedules one authorized list', async () => {
+  const app = await scenario();
+  const abort = new AbortController();
+  const changed = createAccountFolderRefresh(app.controller, app.execute, abort.signal);
+  changed('Documents');
+  changed('');
+  changed('');
+  await app.started.promise;
+  const updated = Promise.withResolvers();
+  app.controller.subscribe(() => updated.resolve());
+  app.gate.resolve();
+  await updated.promise;
+  assert.equal(app.controller.inspect().entries.at(-1).name, rows.name);
+  assert.equal(app.listings, 2);
+  assert.deepEqual(app.calls.at(-1), ['list', {ifIdle:true}]);
+  assert.deepEqual(app.authorization.at(-1), ['ui','signed','list','']);
+  abort.abort();
+});
+
+test('direct saves retry only the interrupted list after Download', async () => {
+  const app = await scenario();
+  const abort = new AbortController();
+  const changed = createAccountFolderRefresh(app.controller, app.execute, abort.signal);
+  changed('');
+  await app.started.promise;
+  await app.download();
+  const accepted = Promise.withResolvers();
+  app.controller.subscribe(() => accepted.resolve());
+  app.gate.resolve();
+  await accepted.promise;
+  assert.equal(app.controller.inspect().entries.at(-1).name, rows.name);
+  assert.equal(app.listings, 3);
+  assert.equal(app.calls.filter(([name]) => name === 'download').length, 1);
+  abort.abort();
+});
+
+for (const reason of ['closed', 'another folder', 'denied']) {
+  test('a direct save cannot refresh a view that is ' + reason, async () => {
+    const app = await scenario();
+    const abort = new AbortController();
+    const changed = createAccountFolderRefresh(app.controller, app.execute, abort.signal);
+    if (reason === 'closed') {changed(''); abort.abort();}
+    if (reason === 'another folder') changed('Documents');
+    if (reason === 'denied') {app.revoke(); changed('');}
+    await new Promise(resolve => setTimeout(resolve, 240));
+    assert.equal(app.listings, 1);
+    assert.equal(app.calls.length, reason === 'denied' ? 2 : 1);
+    abort.abort();
+  });
+}

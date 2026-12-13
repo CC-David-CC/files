@@ -2,7 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyActions, ChonkyIconName, CustomVisibilityState, defineFileAction} from '@samuelncui/chonky';
 import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
-import {createFilesController, createSyncedListingRefresh} from './controller.mjs';
+import {createFilesController, createSyncedListingRefresh, createAccountFolderRefresh} from './controller.mjs';
+import {createDeviceStatusReader, describeDeviceStatus, inspectDeviceStatus, unavailableStatus} from './device-status.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -141,11 +142,14 @@ function ask({title, value, validate, choices, description, fieldLabel = 'Name',
   });
 }
 
-function useMirrorListing(openListing, directory, signal) {
+function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   const [listing, setListing] = useState(null);
+  const [deviceInfo, setDeviceInfo] = useState(null);
+  const activeMirror = useRef(null);
   useEffect(() => {
     if (!openListing) return;
     let active = true, revision = 0, unsubscribe;
+    const current = () => active && !signal.aborted;
     const refresh = async mirror => {
       const request = ++revision;
       try {
@@ -158,21 +162,34 @@ function useMirrorListing(openListing, directory, signal) {
       }
     };
     void openListing().then(mirror => {
-      if (!active || signal.aborted) return;
-      unsubscribe = mirror.subscribe(() => { void refresh(mirror); });
-      return refresh(mirror);
-    }).catch(() => { if (active && !signal.aborted) setListing(null); });
-    return () => { active = false; unsubscribe?.(); };
-  }, [openListing, directory, signal]);
-  return listing?.directory === directory ? listing : null;
+      if (!current()) return;
+      const checkStatus = temporary ? null : createDeviceStatusReader(mirror, current, setDeviceInfo);
+      const changed = () => { void refresh(mirror); void checkStatus?.(); };
+      unsubscribe = mirror.subscribe(changed);
+      if (!temporary) activeMirror.current = mirror;
+      changed();
+    }).catch(() => {
+      if (!current()) return;
+      setListing(null);
+      if (!temporary) setDeviceInfo(unavailableStatus());
+    });
+    return () => { active = false; activeMirror.current = null; unsubscribe?.(); };
+  }, [openListing, directory, signal, temporary, recheck]);
+  const mirror = listing?.directory === directory ? listing : null;
+  return {mirror, deviceInfo, activeMirror};
 }
 
 function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
+  const [selectedPath, setSelectedPath] = useState(null);
   const [collision, setCollision] = useState(null);
   useEffect(() => setCollision(null), [state.directory]);
-  const mirror = useMirrorListing(temporary ? openTemporaryListing : openConflictMirror, state.directory, signal);
+  const [recheck, setRecheck] = useState(0);
+  const device = temporary ? null : openConflictMirror;
+  const {mirror, deviceInfo, activeMirror} = useMirrorListing(
+    temporary ? openTemporaryListing : device, state.directory, signal, temporary, recheck);
+  const sync = device ? describeDeviceStatus(deviceInfo, mirror?.entries) : null;
   const conflicts = temporary ? [] : mirror?.entries.filter(item => item.status === 'conflict') ?? [];
   const [refreshRequest, setRefreshRequest] = useState(0);
   const refreshSynced = React.useMemo(() => createSyncedListingRefresh(execute, () => {
@@ -453,8 +470,12 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     }
     const move = registerReview('review-move', 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.', reviewMove);
     const share = registerReview('review-share', 'Ask the user to review a single saved copy. Only the user can choose a device app or start a download.', reviewShare);
-    return () => { inspect(); move(); share(); };
-  }, [commands, controller, execute, signal, pickMoveFolder]);
+    const status = device && commands.register({
+      id: 'inspect-sync', description: 'Check pending changes, conflicts and the last sync check on this device. Read only.',
+      parameters: {}
+    }, args => inspectDeviceStatus(args, () => activeMirror.current, available));
+    return () => { inspect(); move(); share(); status?.(); };
+  }, [commands, controller, execute, signal, pickMoveFolder, device, activeMirror]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
     const list = browser.current?.querySelector('[role="list"]') ?? browser.current;
@@ -479,6 +500,11 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     });
   }
   async function action(event) {
+    if (event.id === ChonkyActions.ChangeSelection.id) {
+      const paths = event.payload?.selection;
+      setSelectedPath(paths?.size === 1 ? paths.values().next().value : null);
+      return;
+    }
     if (event.id === Upload.id) { beginUpload(); return; }
     // Chonky's parent-arrow action already dispatches OpenFiles for the
     // breadcrumb parent. Handle that result once, not both notifications.
@@ -524,6 +550,9 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
       if (event.id === Download.id) downloadCopy(await readCopy(item));
     });
   }
+  // Resolve the visible name again after every listing. A removed entry or
+  // a selection from another directory must never identify the next action.
+  const selectedItem = selectedPath && files.find(file => file.id === selectedPath);
   const status = message || state.error || (state.busy || pending ? (temporary ? 'Working…' : 'Working with the server…') : state.notice || (temporary ? 'Temporary files in this tab. Register to keep them before reloading or leaving.' : 'Showing account files from the server.'));
   return h('div', {className: 'webos-files-view',
     onDragEnterCapture: event => { if (!externalFiles(event)) return; event.preventDefault(); if (!taskActive.current && !controller.inspect().busy) setDropActive(true); },
@@ -534,11 +563,22 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
       if ([...event.dataTransfer.items || []].some(item => item.kind === 'file' && item.webkitGetAsEntry?.()?.isDirectory)) { setMessage('Folder upload is not supported. Drop files instead.'); return; }
       uploadFiles([...event.dataTransfer.files || []], controller.inspect().directory);
     }},
-    h('div', {className: 'webos-files-bar'}, h('strong', null, 'My files'), h('span', null, temporary ? 'This browser tab' : 'Account storage'),
+    h('div', {className: 'webos-files-bar'}, h('strong', null, 'My files'), h('span', null, temporary ? 'This browser tab' : 'Account storage',
+        sync && h('small', {className:'webos-files-sync-label'}, sync.label)),
       h('button', {type: 'button', disabled: state.busy || pending, onClick: () => task(async () => {
-        await execute('list');
-        if (!signal.aborted) await onRefresh?.();
+        try {
+          await execute('list');
+          if (!signal.aborted) await onRefresh?.();
+        } finally {
+          // Recheck device state even if the server list failed. Leave
+          // queued edits and deletions to the existing background service.
+          if (device && !signal.aborted) setRecheck(value => value + 1);
+        }
       })}, 'Refresh')),
+    sync?.message && h('section', {className:'webos-files-sync', 'aria-label':'Changes on this device', 'aria-live':'polite', tabIndex:0},
+      h('div', null, sync.message),
+      sync.names.length > 0 && h('div', null, 'Waiting in this folder — ', sync.names.map((name, index) =>
+        h('bdi', {key:name}, (index ? ', ' : '') + name)))),
     collision && !pending && !state.busy && collision.directory === state.directory &&
       h('div', {className: 'webos-files-collision'},
         h('span', {role: 'status'}, 'Upload stopped. Try a different name for ' + collision.name + '.'),
@@ -560,7 +600,9 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
         h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline'}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
         h(FileList), h(FileContextMenu))),
-    h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus}, status));
+    h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus},
+      selectedItem && h('div', {className:'webos-files-selected'}, 'Selected ', h('bdi', null, selectedItem.name)),
+      status));
 }
 
 export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
@@ -576,6 +618,8 @@ export function mount({files, instanceId, sessionId, commands, authority, author
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
   root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
+  const accountFolderChanged = files.temporary ? undefined :
+    createAccountFolderRefresh(controller, execute, abort.signal);
   const ready = execute('list'); ready.catch(() => {});
-  return Object.freeze({element, dispose, ready, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
+  return Object.freeze({element, dispose, ready, accountFolderChanged, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
 }
