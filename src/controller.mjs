@@ -9,14 +9,14 @@ function confirmsSnapshot(receipt, snapshot) {
 /** Per-instance browsing state over a shared server-authoritative file service. */
 export function createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile = () => false, openConflictMirror, signal}) {
   if (!files || !instanceId || !sessionId || typeof authorize !== 'function' || typeof openFile !== 'function' || typeof activateFile !== 'function') throw TypeError('Explicit Files dependencies and target identities required.');
-  let directory = '', entries = [], busy = false, disposed = false, error = '', notice = '', revision = 0;
+  let directory = '', entries = [], hasListing = false, busy = false, disposed = false, error = '', notice = '', revision = 0;
   const listeners = new Set();
   const check = () => { if (disposed) throw new DOMException('Files view closed.', 'AbortError'); files.check(); };
   const path = value => {
     if (typeof value !== 'string' || value.length > 2048 || value.startsWith('/') || value.endsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.') || /[\0\\]/.test(part))) throw TypeError('Canonical account path required.');
     return value;
   };
-  const inspect = () => ({instanceId, sessionId, directory, entries: structuredClone(entries), busy, disposed, error, notice, revision});
+  const inspect = () => ({instanceId, sessionId, directory, entries: structuredClone(entries), hasListing, busy, disposed, error, notice, revision});
   const emit = () => { revision++; const s = inspect(); for (const listener of [...listeners]) listener(s); };
   const entry = value => { const p = path(value), found = entries.find(item => item.path === p); if (!found) throw Error('Refresh and select a file in this folder.'); return found; };
   function revisionOptions(acceptedRevision) {
@@ -41,14 +41,17 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       return Object.freeze({path: selected.path, expectedRevision: selected.directory ? null : item.expectedRevision, acceptedRevision:selected.directory ? undefined : item.acceptedRevision});
     }));
   }
-  async function refresh(destination = directory, mayApply = () => true) {
+  async function refresh(destination = directory, mayApply) {
     if (destination !== '') path(destination);
+    // An explicit reload of an empty view must confirm zero again. Keep
+    // prior rows and never invalidate a listing on a background hint.
+    if (!mayApply && !entries.length && destination === directory) hasListing = false;
     const listing = await files.list(destination); check();
-    if (!mayApply()) return {status: 'superseded'};
+    if (mayApply && !mayApply()) return {status: 'superseded'};
     if (!Array.isArray(listing.entries)) throw Error('Invalid account listing.');
     const next = listing.entries.map(item => ({...item, path: (destination ? destination + '/' : '') + item.name}));
     for (const item of next) path(item.path);
-    directory = destination; entries = next; emit();
+    directory = destination; entries = next; hasListing = true; emit();
     return {status: 'listed', directory};
   }
   async function confirmed(result, message) {

@@ -128,3 +128,17 @@ These workflows passed in Chromium 141 with Intel UHD 620 graphics and with
 SwiftShader software rendering. Tests used 1366 px desktop and emulated
 390 px touch layouts on both renderers, plus an 820 px software layout.
 Physical phone testing and broader compatibility remain open.
+
+## WebOS first-use checks on December 13, 2026
+
+Files shows a loading indicator until the first listing arrives. A failed
+request keeps **Refresh** available. Retry in the same window to keep your
+filter. A confirmed empty folder is different from a search with no matches.
+The signed-in `inspect-folder` command rejects a busy or unavailable listing.
+Local tests delayed the initial response, then returned an error. A retry
+preserved the filter and clearing it exposed the saved rows.
+
+The local WebOS checks used Chromium 141 with an Intel UHD 620 and with
+SwiftShader software rendering at 390 and 1366 CSS pixels. An 820 pixel
+layout ran in software. Touch was emulated. Physical phones and assistive
+technology still need separate trials.

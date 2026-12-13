@@ -4,6 +4,7 @@ import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyA
 import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
 import {createFilesController, createSyncedListingRefresh, createAccountFolderRefresh} from './controller.mjs';
 import {createDeviceStatusReader, describeDeviceStatus, inspectDeviceStatus, unavailableStatus} from './device-status.mjs';
+import {listingDisplay} from './listing-state.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -179,7 +180,7 @@ function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   return {mirror, deviceInfo, activeMirror};
 }
 
-function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
+function FilesView({controller, ready, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -197,7 +198,19 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
   }), [execute, signal, state.directory]);
   const browser = useRef(null);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
-  useEffect(() => controller.subscribe(setState), [controller]);
+  const [opening, setOpening] = useState(true);
+  useEffect(() => {
+    const unsubscribe = controller.subscribe(setState);
+    // A fast first read can settle between render and subscription. An
+    // authorization failure can also occur before the first busy event.
+    const settled = () => {
+      if (signal.aborted) return;
+      setState(controller.inspect());
+      setOpening(false);
+    };
+    ready.then(settled, settled);
+    return unsubscribe;
+  }, [controller, ready, signal]);
   useEffect(() => {
     if (!mirror || pending || state.busy || signal.aborted) return;
     const timer = setTimeout(() => {
@@ -438,7 +451,8 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     }, args => {
       if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'query') ||
           (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 120))) throw TypeError('Use a name filter only.');
-      const {directory, entries, revision} = available();
+      const {directory, entries, revision, hasListing} = available();
+      if (!hasListing) throw Error('Folder contents are unavailable. Choose Refresh.');
       const query = (args.query ?? '').trim().toLowerCase();
       const matches = entries.filter(row => row.name.toLowerCase().includes(query));
       return {directory, revision, total: matches.length, entries: matches.slice(0, 50).map(row => ({
@@ -553,7 +567,11 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
   // Resolve the visible name again after every listing. A removed entry or
   // a selection from another directory must never identify the next action.
   const selectedItem = selectedPath && files.find(file => file.id === selectedPath);
-  const status = message || state.error || (state.busy || pending ? (temporary ? 'Working…' : 'Working with the server…') : state.notice || (temporary ? 'Temporary files in this tab. Register to keep them before reloading or leaving.' : 'Showing account files from the server.'));
+  const listing = listingDisplay(state, opening, pending);
+  const status = message || state.error || (listing.loading ? 'Loading files…' :
+    state.busy || pending ? (temporary ? 'Working…' : 'Working with the server…') :
+    state.notice || (!state.hasListing ? 'Choose Refresh to load this folder.' :
+    temporary ? 'Temporary files in this tab. Register to keep them before reloading or leaving.' : 'Showing account files from the server.'));
   return h('div', {className: 'webos-files-view',
     onDragEnterCapture: event => { if (!externalFiles(event)) return; event.preventDefault(); if (!taskActive.current && !controller.inspect().busy) setDropActive(true); },
     onDragOverCapture: event => { if (!externalFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = taskActive.current || controller.inspect().busy ? 'none' : 'copy'; },
@@ -592,14 +610,14 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
           'aria-label': (item.deleted ? 'Cancel pending deletion of ' : 'Keep both versions of ') + item.name,
           onClick: () => item.deleted ? cancelDeletion(item) : keepBoth(item)}, item.deleted ? 'Cancel deletion' : 'Keep both'))))),
     h('input', {type: 'file', multiple: true, hidden: true, ref: upload, 'aria-label': 'Upload account files'}),
-    h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending, onKeyDownCapture: openFocusedItem},
+    h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
-      h(FileBrowser, {files, folderChain: chain, onFileAction: action, darkMode,
+      h(FileBrowser, {files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
         iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
         h(FileNavbar),
-        h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline'}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
+        h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline', totalFileCount: listing.totalFileCount}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
-        h(FileList), h(FileContextMenu))),
+        h(FileList, {loading: listing.loading}), h(FileContextMenu))),
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus},
       selectedItem && h('div', {className:'webos-files-selected'}, 'Selected ', h('bdi', null, selectedItem.name)),
       status));
@@ -616,10 +634,13 @@ export function mount({files, instanceId, sessionId, commands, authority, author
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
+  // The account host retains a view with its own recovery control when
+  // its first read fails. Retry still needs the current session's authority.
+  const retry = () => execute('list');
+  const ready = retry(); ready.catch(() => {});
+  root.render(h(FilesView, {controller, ready, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const accountFolderChanged = files.temporary ? undefined :
     createAccountFolderRefresh(controller, execute, abort.signal);
-  const ready = execute('list'); ready.catch(() => {});
-  return Object.freeze({element, dispose, ready, accountFolderChanged, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
+  return Object.freeze({element, dispose, ready, retry, accountFolderChanged, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});
 }
