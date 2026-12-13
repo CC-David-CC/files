@@ -86,3 +86,9 @@ The script starts the loopback development server on an ephemeral port and delet
 Open an image or a report in Files, save a copy under a new name in the same folder and close the editor. On a phone the same Files window returns. The new entry appears without pressing Refresh. In a guest tab the view listens only to that temporary workspace. A guest still needs to download a copy before closing the tab.
 
 The automatic update uses the existing authorized listing command when the folder is idle. It cannot write, retry a transfer or resolve an account conflict. An active operation takes priority. Use Refresh to retry a failed listing. See `tests/synced-listing.test.mjs` and the Image Editor browser test for the complete save and reopen sequence.
+
+When a Download or another foreground action interrupts an automatic folder
+check, Files checks the same folder once more after it becomes idle. This
+requires the newly synced file to still be missing from the list. Each check
+uses the current session's normal listing permission. A failed request needs
+manual Refresh. Files never repeats a download, upload or other user action.

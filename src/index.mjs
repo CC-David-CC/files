@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyActions, ChonkyIconName, CustomVisibilityState, defineFileAction} from '@samuelncui/chonky';
 import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
-import {createFilesController, watchSyncedFiles} from './controller.mjs';
+import {createFilesController, createSyncedListingRefresh} from './controller.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -174,22 +174,25 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
   useEffect(() => setCollision(null), [state.directory]);
   const mirror = useMirrorListing(temporary ? openTemporaryListing : openConflictMirror, state.directory, signal);
   const conflicts = temporary ? [] : mirror?.entries.filter(item => item.status === 'conflict') ?? [];
-  const shouldRefresh = React.useMemo(watchSyncedFiles, [controller, state.directory]);
+  const [refreshRequest, setRefreshRequest] = useState(0);
+  const refreshSynced = React.useMemo(() => createSyncedListingRefresh(execute, () => {
+    if (!signal.aborted) setRefreshRequest(value => value + 1);
+  }), [execute, signal, state.directory]);
   const browser = useRef(null);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
   useEffect(() => controller.subscribe(setState), [controller]);
   useEffect(() => {
     if (!mirror || pending || state.busy || signal.aborted) return;
     const timer = setTimeout(() => {
-      if (signal.aborted || taskActive.current || !shouldRefresh(controller.inspect(), mirror)) return;
+      if (signal.aborted || taskActive.current) return;
       // A save in another app may finish after Files first lists this directory.
       // Use the normal permission and lifecycle checks. Never retry a write.
-      void execute('list', {ifIdle: true}).catch(error => {
+      void refreshSynced(controller.inspect(), mirror).catch(error => {
         if (!signal.aborted && error.name !== 'AbortError') setMessage('Could not update the folder. Select Refresh to retry.');
       });
     }, 120);
     return () => clearTimeout(timer);
-  }, [controller, execute, mirror, pending, shouldRefresh, signal, state.busy]);
+  }, [controller, mirror, pending, refreshRequest, refreshSynced, signal, state.busy, state.revision]);
   // Report only the folder accepted by the controller, never a pending navigation.
   useEffect(() => {
     if (!signal.aborted) onDirectoryChange?.(state.directory);

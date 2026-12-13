@@ -312,7 +312,7 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
 export function watchSyncedFiles() {
   let folder;
   let seen = new Map();
-  return (view, snapshot) => {
+  return (view, snapshot, claimed) => {
     if (view.busy || view.disposed || !snapshot || view.directory !== snapshot.directory) return false;
     if (view.directory !== folder) {
       folder = view.directory;
@@ -324,9 +324,49 @@ export function watchSyncedFiles() {
     for (const item of snapshot.entries) {
       if (item.directory || item.deleted || item.status !== 'synced') continue;
       next.set(item.name, item.version);
-      if (!listed.has(item.name) && (!seen.has(item.name) || seen.get(item.name) !== item.version)) refresh = true;
+      if (!listed.has(item.name) && (!seen.has(item.name) || seen.get(item.name) !== item.version)) {
+        refresh = true;
+        claimed?.set(item.name, item.version);
+      }
     }
     seen = next;
     return refresh;
+  };
+}
+
+// A foreground operation can supersede a background read. Keep only the
+// interrupted claims, never an operation or arguments supplied by a caller.
+// Each new synced version receives at most one extra idle listing.
+export function createSyncedListingRefresh(execute, recheck) {
+  const needsList = watchSyncedFiles();
+  let interrupted, running = false, missed = false;
+  return async (view, snapshot) => {
+    if (view.busy || view.disposed || !snapshot || view.directory !== snapshot.directory) return;
+    if (running) { missed = true; return; }
+
+    const fresh = new Map();
+    const requested = needsList(view, snapshot, fresh);
+    const listed = interrupted && new Set(view.entries.map(entry => entry.name));
+    const retry = interrupted?.directory === view.directory && snapshot.entries.some(item =>
+      !item.directory && !item.deleted && item.status === 'synced' &&
+      interrupted.claims.has(item.name) && interrupted.claims.get(item.name) === item.version &&
+      !listed.has(item.name));
+    interrupted = undefined;
+    if (!requested && !retry) return;
+
+    running = true;
+    try {
+      const result = await execute('list', {ifIdle: true});
+      if (result.status === 'superseded' && fresh.size) {
+        interrupted = {directory: view.directory, claims: fresh};
+      }
+    } finally {
+      running = false;
+      // The foreground task may already have finished and React may never
+      // observe a busy state. Re-evaluate the latest folder after the debounce.
+      const again = missed || interrupted;
+      missed = false;
+      if (again) recheck();
+    }
   };
 }
