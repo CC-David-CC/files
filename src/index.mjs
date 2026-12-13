@@ -141,10 +141,10 @@ function ask({title, value, validate, choices, description, fieldLabel = 'Name',
   });
 }
 
-function useMirrorListing(openConflictMirror, directory, signal) {
+function useMirrorListing(openListing, directory, signal) {
   const [listing, setListing] = useState(null);
   useEffect(() => {
-    if (!openConflictMirror) return;
+    if (!openListing) return;
     let active = true, revision = 0, unsubscribe;
     const refresh = async mirror => {
       const request = ++revision;
@@ -157,23 +157,23 @@ function useMirrorListing(openConflictMirror, directory, signal) {
         if (active && !signal.aborted && request === revision) setListing(null);
       }
     };
-    void openConflictMirror().then(mirror => {
+    void openListing().then(mirror => {
       if (!active || signal.aborted) return;
       unsubscribe = mirror.subscribe(() => { void refresh(mirror); });
       return refresh(mirror);
     }).catch(() => { if (active && !signal.aborted) setListing(null); });
     return () => { active = false; unsubscribe?.(); };
-  }, [openConflictMirror, directory, signal]);
+  }, [openListing, directory, signal]);
   return listing?.directory === directory ? listing : null;
 }
 
-function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, temporary, darkMode}) {
+function FilesView({controller, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [collision, setCollision] = useState(null);
   useEffect(() => setCollision(null), [state.directory]);
-  const mirror = useMirrorListing(openConflictMirror, state.directory, signal);
-  const conflicts = mirror?.entries.filter(item => item.status === 'conflict') ?? [];
+  const mirror = useMirrorListing(temporary ? openTemporaryListing : openConflictMirror, state.directory, signal);
+  const conflicts = temporary ? [] : mirror?.entries.filter(item => item.status === 'conflict') ?? [];
   const shouldRefresh = React.useMemo(watchSyncedFiles, [controller, state.directory]);
   const browser = useRef(null);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
@@ -560,7 +560,7 @@ function FilesView({controller, execute, commands, signal, downloads, onRefresh,
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus}, status));
 }
 
-export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror}) {
+export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -571,7 +571,7 @@ export function mount({files, instanceId, sessionId, commands, authority, author
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});
   const darkMode = getComputedStyle(document.documentElement).colorScheme === 'dark';
-  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror,
+  root.render(h(FilesView, {controller, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const ready = execute('list'); ready.catch(() => {});
   return Object.freeze({element, dispose, ready, inspect: controller.inspect, execute, requestClose: () => !controller.inspect().busy});

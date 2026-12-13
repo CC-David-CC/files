@@ -80,3 +80,9 @@ python3 tests/share_copy.py --server "$WEBOS/scripts/run_development.py" --viewe
 ```
 
 The script starts the loopback development server on an ephemeral port and deletes its temporary account state on exit. It blocks external browser requests, uses the saved Desktop preference for dismissed guest maps and writes masked screenshots and a JSON report to the private output directory. For a partial build, `--overlay` can point to a second viewer root containing the new `assets/desktop/apps.json` and its matching Files package.
+
+## Returning from an editor
+
+Open an image or a report in Files, save a copy under a new name in the same folder and close the editor. On a phone the same Files window returns. The new entry appears without pressing Refresh. In a guest tab the view listens only to that temporary workspace. A guest still needs to download a copy before closing the tab.
+
+The automatic update uses the existing authorized listing command when the folder is idle. It cannot write, retry a transfer or resolve an account conflict. An active operation takes priority. Use Refresh to retry a failed listing. See `tests/synced-listing.test.mjs` and the Image Editor browser test for the complete save and reopen sequence.
