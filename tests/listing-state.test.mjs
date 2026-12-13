@@ -101,3 +101,10 @@ test('a failed foreground refresh retains real rows and never invents an empty f
   assert.equal(app.view().totalFileCount, undefined);
   assert.equal(app.inspect().error, 'offline');
 });
+
+test('retry advice uses the theme text color and leaves room for transient phone notifications', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.webos-files \.chonky-fileListEmptyContent\s*\{[^}]*color:\s*var\(--files-text\)/);
+  assert.match(css, /body:has\(#feedback:not\(:empty\)\) \.webos-files-status\s*\{[^}]*padding-bottom:\s*3\.5rem/);
+});

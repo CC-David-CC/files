@@ -164,3 +164,16 @@
   color: var(--files-text);
 }
 .webos-files-selected bdi { font-weight: 600; }
+
+/* Chonky uses its disabled text colour even for actionable retry instructions. */
+.webos-files .chonky-fileListEmptyContent {
+  color: var(--files-text);
+  width: min(90%, 32em);
+  line-height: 1.4;
+}
+/* A short desktop notification can cover the bottom status line on a phone. */
+@media (max-width: 600px) and (min-height: 500px) {
+  body:has(#feedback:not(:empty)) .webos-files-status {
+    padding-bottom: 3.5rem;
+  }
+}

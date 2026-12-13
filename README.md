@@ -142,3 +142,15 @@ The local WebOS checks used Chromium 141 with an Intel UHD 620 and with
 SwiftShader software rendering at 390 and 1366 CSS pixels. An 820 pixel
 layout ran in software. Touch was emulated. Physical phones and assistive
 technology still need separate trials.
+
+## Reading a folder status
+
+The hint in an empty, filtered or unavailable folder uses the desktop text
+colour. On a phone in portrait orientation a brief desktop notification
+leaves room for the status line above it. The local browser test delayed the
+first listing, returned an error and checked the message and the notification
+together. Refresh retained the current search. Clearing it showed the rows.
+
+The December 13 tests used Chromium 141 and an Intel UHD 620 at 390 and 1366
+CSS pixels. SwiftShader software rendering ran at 390, 820 and 1366 pixels.
+Touch was emulated. Physical devices and assistive technology remain open.
