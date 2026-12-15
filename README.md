@@ -182,3 +182,20 @@ the busy message, the retry prompt and a successful retry with the same
 signed-in test file. A trusted keyboard confirmation also opened the file
 through the signed-in review-open command. Physical touch and assistive
 technology remain unverified for this interaction.
+
+## Reading file sizes
+
+Files shows exact byte counts below 1 kB. A three-byte text file displays
+**3 bytes**, while an empty file displays **0 bytes**. Larger files use
+decimal units. Select a file to read the exact count in the status area.
+
+Isolated guest checks on December 15, 2026 covered Chromium with NVIDIA
+RTX PRO 6000 at 1366 px and SwiftShader software rendering at 320 and
+390 px. Each run downloaded five sample files and verified their bytes.
+The labels appeared in the accessibility tree. Physical touch and screen
+reader behavior still need testing.
+
+For a signed-in command, inspect the folder again after Refresh. If
+`review-open` reports that Files is busy or the folder changed, the old
+selection cannot open a file. Check the new listing and ask the user to
+confirm the intended file again.
