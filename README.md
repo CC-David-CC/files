@@ -1,5 +1,17 @@
 # Files
 
+## Check an interrupted move or rename
+
+If the connection drops after you confirm a change, choose **Check locations**. Files looks for the original and destination names in the two folders. This reads the folders once each and never sends a second move. Open the files to verify their contents before you try again. A matching name can belong to a file that was already there.
+
+The warning stays in this window when you refresh. **Dismiss** clears it without changing either file. Closing Files clears the warning too.
+
+Agents can call `check-locations` with an empty object in the same window after an interrupted move. The result contains `outcome` set to `unknown`, plus `sourcePresent` and `destinationPresent` booleans. The command does not return the private path chosen in the confirmation dialog. It rejects extra arguments, missing recovery state and denied folder access. It cannot perform a move or dismiss the warning.
+
+### Local compatibility checks on December 15
+
+Chromium with Intel UHD Graphics 620 and SwiftShader passed isolated browser exercises at 390, 820 and 1366 CSS pixels. Each run used synthetic storage and simulated a lost response before or after the move. Both toolbar and command flows required user confirmation. These checks cover the Files component. Desktop integration, live storage recovery and physical phones need separate verification.
+
 ## Send or receive a copy
 
 1. Open **System Tools → Files** and select one saved file. Choose **Share a copy** on the toolbar or in the file menu. The review opens with **Cancel** focused. Press Escape to leave.

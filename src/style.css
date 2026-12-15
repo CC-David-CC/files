@@ -177,3 +177,13 @@
     padding-bottom: 3.5rem;
   }
 }
+
+.webos-files-recovery {
+  max-height: 38%;
+  overscroll-behavior: contain;
+}
+.webos-files-recovery button {
+  min-height: 44px;
+  margin: 4px 8px 0 0;
+  padding-inline: 10px;
+}

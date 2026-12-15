@@ -10,13 +10,16 @@ function confirmsSnapshot(receipt, snapshot) {
 export function createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile = () => false, openConflictMirror, signal}) {
   if (!files || !instanceId || !sessionId || typeof authorize !== 'function' || typeof openFile !== 'function' || typeof activateFile !== 'function') throw TypeError('Explicit Files dependencies and target identities required.');
   let directory = '', entries = [], hasListing = false, busy = false, disposed = false, error = '', notice = '', revision = 0;
+  let interrupted = null, observations = null;
+  const folderOf = value => value.slice(0, Math.max(0, value.lastIndexOf('/')));
   const listeners = new Set();
   const check = () => { if (disposed) throw new DOMException('Files view closed.', 'AbortError'); files.check(); };
   const path = value => {
     if (typeof value !== 'string' || value.length > 2048 || value.startsWith('/') || value.endsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.') || /[\0\\]/.test(part))) throw TypeError('Canonical account path required.');
     return value;
   };
-  const inspect = () => ({instanceId, sessionId, directory, entries: structuredClone(entries), hasListing, busy, disposed, error, notice, revision});
+  const inspect = () => ({instanceId, sessionId, directory, entries: structuredClone(entries), hasListing, busy, disposed, error, notice, revision,
+    ...(interrupted && {recovery:{pending:true, locations:structuredClone(observations)}})});
   const emit = () => { revision++; const s = inspect(); for (const listener of [...listeners]) listener(s); };
   const entry = value => { const p = path(value), found = entries.find(item => item.path === p); if (!found) throw Error('Refresh and select a file in this folder.'); return found; };
   function revisionOptions(acceptedRevision) {
@@ -64,9 +67,14 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     return result;
   }
   async function relocate(action, source, destination, revision, acceptedRevision) {
+    if (interrupted) throw Error('Check locations and dismiss the previous warning before moving another file.');
     try {
       await files.rename(source, destination, revision, ...revisionOptions(acceptedRevision));
     } catch (failure) {
+      if (failure.outcome === 'unknown' && !failure.committed && !disposed) {
+        interrupted = [source, destination];
+        observations = null;
+      }
       if (failure.status !== 409 || failure.outcome === 'unknown' || failure.committed) throw failure;
       const reason = action === 'move'
         ? 'File not moved. Select Refresh, check the latest file and choose an unused destination.'
@@ -76,6 +84,27 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     check();
   }
   const ops = {
+    async 'check-locations'() {
+      const listings = new Map();
+      for (const folder of new Set(interrupted.map(folderOf))) {
+        const listing = await files.list(folder);
+        check();
+        if (!Array.isArray(listing.entries)) throw Error('Invalid account listing.');
+        listings.set(folder, listing.entries.map(item => ({
+          ...item, path:path((folder ? folder + '/' : '') + item.name)
+        })));
+      }
+      // Matching names alone cannot prove which request wrote the file.
+      observations = interrupted.map(value => ({
+        path:value,
+        present:listings.get(folderOf(value)).some(item => !item.directory && item.path === value)
+      }));
+      if (listings.has(directory)) {
+        entries = listings.get(directory);
+        hasListing = true;
+      }
+      return {outcome:'unknown', locations:structuredClone(observations)};
+    },
     list: ({path: destination = directory}) => refresh(destination),
     async snapshot({path: value}) {
       const selected = entry(value);
@@ -246,6 +275,13 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     }
   };
   return Object.freeze({inspect,
+    dismissRecovery() {
+      check();
+      if (busy) throw Error('Wait for Files to finish.');
+      interrupted = observations = null;
+      if (error.includes('Check locations')) error = '';
+      emit();
+    },
     subscribe(listener) { check(); listeners.add(listener); return () => listeners.delete(listener); },
     async execute(request, authority) {
       check();
@@ -279,10 +315,18 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       const background = operation === 'list' && args.ifIdle === true;
       const capturedRevision = revision;
       if (background && args.path !== undefined) throw Error('Only the current folder can be refreshed in the background.');
-      const targets = operation === 'remove' ? args.items : [{path: args.path ?? capturedDirectory, expectedRevision: args.expectedRevision ?? null, acceptedRevision:args.acceptedRevision}];
+      const checking = operation === 'check-locations';
+      const capturedMove = interrupted;
+      if (checking) {
+        if (!capturedMove || Object.keys(args).length) throw Error('Choose an interrupted move in this window.');
+        observations = null;
+        emit();
+      }
+      const targets = checking ? [...new Set(capturedMove.map(folderOf))].map(path => ({path, expectedRevision:null}))
+        : operation === 'remove' ? args.items : [{path: args.path ?? capturedDirectory, expectedRevision: args.expectedRevision ?? null, acceptedRevision:args.acceptedRevision}];
       // Every selected resource must be authorized before the first write.
       for (const target of targets) {
-        if (await authorize(authority, Object.freeze({instanceId, sessionId, operation,
+        if (await authorize(authority, Object.freeze({instanceId, sessionId, operation:checking ? 'list' : operation,
           directory: capturedDirectory, path: target.path, destination,
           expectedRevision: target.expectedRevision, ...(target.acceptedRevision !== undefined && {acceptedRevision:target.acceptedRevision})})) !== true) throw Error('Files operation denied.');
         check();
@@ -299,13 +343,15 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       }
       // Folder-relative writes must not drift to a different resource while
       // an asynchronous permission decision is pending.
+      if (checking && capturedMove !== interrupted) throw Error('The pending move changed.');
       if (directory !== capturedDirectory) throw Error('Files folder changed while authorization was pending.');
       if (busy) throw Error('A Files operation is already running.'); busy = true; error = ''; notice = ''; emit();
       try { return await ops[operation](args); }
-      catch (failure) { if (!disposed) { error = failure.message; if (failure.outcome === 'unknown') error += ' Check the server before retrying.'; } throw failure; }
+      catch (failure) { if (!disposed) { error = failure.message; if (failure.outcome === 'unknown') error += interrupted && ['move','rename'].includes(operation)
+        ? ' Check the server using Check locations before trying again.' : ' Check the server before retrying.'; } throw failure; }
       finally { busy = false; if (!disposed) emit(); }
     },
-    dispose() { if (disposed) return; disposed = true; entries = []; listeners.clear(); }
+    dispose() { if (disposed) return; disposed = true; interrupted = observations = null; entries = []; listeners.clear(); }
   });
 }
 

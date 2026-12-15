@@ -434,7 +434,12 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       description: requested ? 'An app command requested this move. Choose a destination and confirm, or cancel.' : undefined});
     if (destination !== null && !signal.aborted) {
       focusFileList();
-      return execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
+      try {
+        return await execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
+      } catch (error) {
+        if (error.outcome !== 'unknown') throw error;
+        throw Error('Move unconfirmed. Use Check locations before trying again.', {cause:error});
+      }
     }
     return {status: 'cancelled', committed: false};
   }
@@ -482,13 +487,23 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
         }
       });
     }
+    const locations = commands.register({
+      id:'check-locations', description:'Check the last interrupted move in this Files window. Reads both folders without retrying the move.',
+      parameters:{}
+    }, async args => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) throw TypeError('Check locations takes no arguments.');
+      available();
+      const result = await execute('check-locations');
+      // Do not return the destination chosen privately in the move dialog.
+      return {outcome:result.outcome, sourcePresent:result.locations[0].present, destinationPresent:result.locations[1].present};
+    });
     const move = registerReview('review-move', 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.', reviewMove);
     const share = registerReview('review-share', 'Ask the user to review a single saved copy. Only the user can choose a device app or start a download.', reviewShare);
     const status = device && commands.register({
       id: 'inspect-sync', description: 'Check pending changes, conflicts and the last sync check on this device. Read only.',
       parameters: {}
     }, args => inspectDeviceStatus(args, () => activeMirror.current, available));
-    return () => { inspect(); move(); share(); status?.(); };
+    return () => { inspect(); locations(); move(); share(); status?.(); };
   }, [commands, controller, execute, signal, pickMoveFolder, device, activeMirror]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
@@ -593,6 +608,17 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
           if (device && !signal.aborted) setRecheck(value => value + 1);
         }
       })}, 'Refresh')),
+    state.recovery && h('section', {className:'webos-files-sync webos-files-recovery', 'aria-label':'Unconfirmed file change', tabIndex:0},
+      h('div', {role:'status'},
+        state.recovery.locations
+          ? 'Last check by name only. Open the files to confirm their contents.'
+          : 'File change unconfirmed. Check both locations before trying again.',
+        state.recovery.locations?.map(({path, present}, index) =>
+          h('div', {key:path}, index ? 'Destination · ' : 'Original · ', h('bdi', null, path), present ? ' · Found' : ' · Not listed'))),
+      h('button', {type:'button', disabled:pending || state.busy,
+        onClick:() => task(() => execute('check-locations'))}, 'Check locations'),
+      h('button', {type:'button', disabled:pending || state.busy,
+        onClick:() => { controller.dismissRecovery(); setMessage(''); focusFileList(); }}, 'Dismiss')),
     sync?.message && h('section', {className:'webos-files-sync', 'aria-label':'Changes on this device', 'aria-live':'polite', tabIndex:0},
       h('div', null, sync.message),
       sync.names.length > 0 && h('div', null, 'Waiting in this folder — ', sync.names.map((name, index) =>
