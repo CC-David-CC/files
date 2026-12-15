@@ -4,7 +4,7 @@ import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyA
 import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
 import {createFilesController, createSyncedListingRefresh, createAccountFolderRefresh} from './controller.mjs';
 import {createDeviceStatusReader, describeDeviceStatus, inspectDeviceStatus, unavailableStatus} from './device-status.mjs';
-import {listingDisplay} from './listing-state.mjs';
+import {listingDisplay, rowGesture, retryOpenStatus} from './listing-state.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -205,6 +205,8 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
     if (!signal.aborted) setRefreshRequest(value => value + 1);
   }), [execute, signal, state.directory]);
   const browser = useRef(null);
+  const firstClick = useRef(null);
+  const [retryOpen, setRetryOpen] = useState(false);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
   const [opening, setOpening] = useState(true);
   useEffect(() => {
@@ -247,9 +249,14 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
   const chain = [{id: '/', name: 'My files', isDir: true}]; let current = '';
   for (const part of state.directory.split('/').filter(Boolean)) { current += (current ? '/' : '') + part; chain.push({id: current, name: part, isDir: true}); }
   const files = state.entries.map(item => ({id: item.path, name: item.name, isDir: item.directory, size: item.directory ? undefined : item.bytes, draggable: false, droppable: false}));
-  async function task(action) {
+  async function task(action, openingItem = false) {
     if (signal.aborted) return;
-    if (taskActive.current || controller.inspect().busy) { setMessage('Wait for the current Files operation to finish, then try again.'); return; }
+    if (taskActive.current || controller.inspect().busy) {
+      if (openingItem) setRetryOpen(true);
+      else setMessage('Wait for the current Files operation to finish, then try again.');
+      return;
+    }
+    setRetryOpen(false);
     taskActive.current = true; setPending(true); setMessage(''); setCollision(null);
     try { await action(); }
     catch (error) { if (!signal.aborted) setMessage(error.message + (error.outcome === 'unknown' ? ' The server outcome is unknown; refresh before retrying.' : '')); }
@@ -530,6 +537,21 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       list.focus({preventScroll: true});
     }
   }
+  function blockRowGesture(detail) {
+    const gesture = rowGesture(state, controller.inspect(), pending || taskActive.current, detail, firstClick.current);
+    firstClick.current = gesture.firstRevision;
+    if (gesture.blocked && !taskActive.current) setMessage('');
+    setRetryOpen(gesture.blocked);
+    return gesture.blocked;
+  }
+  function captureRowClick(event) {
+    // Chonky opens on the second click, before the browser's dblclick event.
+    if (!event.target.closest?.('[role="listitem"][data-chonky-context-file-id]')) return;
+    if (blockRowGesture(event.detail)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
   function openFocusedItem(event) {
     if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const row = event.target;
@@ -539,11 +561,11 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
     // Chonky's Enter opens the selection before checking the focused row.
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat) return;
+    if (event.repeat || blockRowGesture(0)) return;
     void task(() => {
       if (item.isDir) focusFileList();
       return openItem(item);
-    });
+    }, true);
   }
   async function action(event) {
     if (event.id === ChonkyActions.ChangeSelection.id) {
@@ -594,13 +616,14 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       if (event.id === Move.id) await reviewMove(item);
       if (event.id === Share.id) await reviewShare(item);
       if (event.id === Download.id) downloadCopy(await readCopy(item));
-    });
+    }, event.id === ChonkyActions.OpenFiles.id);
   }
   // Resolve the visible name again after every listing. A removed entry or
   // a selection from another directory must never identify the next action.
   const selectedItem = selectedPath && files.find(file => file.id === selectedPath);
   const listing = listingDisplay(state, opening, pending);
-  const status = message || state.error || (listing.loading ? 'Loading files…' :
+  const retry = retryOpen && !state.error && !message && retryOpenStatus(state.busy || pending);
+  const status = message || state.error || retry || (listing.loading ? 'Loading files…' :
     state.busy || pending ? (temporary ? 'Working…' : 'Working with the server…') :
     state.notice || (!state.hasListing ? 'Choose Refresh to load this folder.' :
     temporary ? 'Temporary files in this tab. Register to keep them before reloading or leaving.' : 'Showing account files from the server.'));
@@ -653,7 +676,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
           'aria-label': (item.deleted ? 'Cancel pending deletion of ' : 'Keep both versions of ') + item.name,
           onClick: () => item.deleted ? cancelDeletion(item) : keepBoth(item)}, item.deleted ? 'Cancel deletion' : 'Keep both'))))),
     h('input', {type: 'file', multiple: true, hidden: true, ref: upload, 'aria-label': 'Upload account files'}),
-    h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onKeyDownCapture: openFocusedItem},
+    h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onClickCapture: captureRowClick, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
       h(FileBrowser, {files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
         iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},

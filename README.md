@@ -168,3 +168,17 @@ together. Refresh retained the current search. Clearing it showed the rows.
 The December 13 tests used Chromium 141 and an Intel UHD 620 at 390 and 1366
 CSS pixels. SwiftShader software rendering ran at 390, 820 and 1366 pixels.
 Touch was emulated. Physical devices and assistive technology remain open.
+
+## Opening a row during Refresh
+
+If a folder is updating, Files keeps the previous rows visible. A double-click
+or Enter on a busy row leaves the file closed. The status line tells you when
+to try again. Check the refreshed row before opening it. Files never saves the
+gesture for later. A double-click spanning different listing revisions also
+requires a fresh attempt.
+
+Isolated Chromium checks on SwiftShader and NVIDIA RTX PRO 6000 verified
+the busy message, the retry prompt and a successful retry with the same
+signed-in test file. A trusted keyboard confirmation also opened the file
+through the signed-in review-open command. Physical touch and assistive
+technology remain unverified for this interaction.

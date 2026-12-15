@@ -18,3 +18,16 @@ export function listingDisplay(state, opening, pending) {
   if (state.busy || pending) return working;
   return state.hasListing ? empty : failed;
 }
+
+// A double-click belongs to one rendered listing. Keep only its revision,
+// never a path or callback that could open an item after a refresh.
+export function rowGesture(rendered, current, pending, detail, firstRevision) {
+  const blocked = pending || rendered.busy || current.busy || current.disposed ||
+    rendered.revision !== current.revision ||
+    (detail === 2 && firstRevision !== current.revision);
+  return {blocked, firstRevision: !blocked && detail === 1 ? current.revision : null};
+}
+
+export function retryOpenStatus(busy) {
+  return busy ? 'Files is busy. Nothing opened.' : 'Ready. Try opening the item again.';
+}
