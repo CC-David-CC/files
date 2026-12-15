@@ -5,6 +5,7 @@ import {ChonkyIconFA} from '@samuelncui/chonky-icon-fontawesome';
 import {createFilesController, createSyncedListingRefresh, createAccountFolderRefresh} from './controller.mjs';
 import {createDeviceStatusReader, describeDeviceStatus, inspectDeviceStatus, unavailableStatus} from './device-status.mjs';
 import {listingDisplay, rowGesture, retryOpenStatus} from './listing-state.mjs';
+import {formatExactFileSize} from './file-size.mjs';
 import './style.css';
 export {createFilesController} from './controller.mjs';
 const h = React.createElement;
@@ -621,6 +622,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
   // Resolve the visible name again after every listing. A removed entry or
   // a selection from another directory must never identify the next action.
   const selectedItem = selectedPath && files.find(file => file.id === selectedPath);
+  const selectedSize = formatExactFileSize(selectedItem);
   const listing = listingDisplay(state, opening, pending);
   const retry = retryOpen && !state.error && !message && retryOpenStatus(state.busy || pending);
   const status = message || state.error || retry || (listing.loading ? 'Loading files…' :
@@ -685,7 +687,8 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
         h(FileList, {loading: listing.loading}), h(FileContextMenu))),
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus},
-      selectedItem && h('div', {className:'webos-files-selected'}, 'Selected ', h('bdi', null, selectedItem.name)),
+      selectedItem && h('div', {className:'webos-files-selected'}, 'Selected ', h('bdi', null, selectedItem.name),
+        selectedSize && h('span', {className:'webos-files-selected-size'}, ' · Size: ', selectedSize)),
       status));
 }
 
