@@ -1,13 +1,19 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createFilesController} from '../src/controller.mjs';
-function fixture({activate = () => false, open = () => {}, allowed = true} = {}) {
+const sha256 = 'a'.repeat(64);
+const acceptedRevision = '11111111-1111-1111-1111-111111111111.42';
+const data = new TextEncoder().encode('synthetic');
+
+function fixture({activate = () => false, open = () => {}, allowed = true,
+                  name = 'note.txt', version = {sha256}, contents = {data,sha256}} = {}) {
   const calls = [];
   const controller = createFilesController({instanceId:'files-1',sessionId:'session-1',authorize:()=>allowed,
     activateFile: value => {calls.push(['activate',value]);return activate(value);},
     openFile: value => {calls.push(['open',value]);return open(value);},
-    files:{check(){},async list(){return {entries:[{name:'note.txt',directory:false},{name:'folder',directory:true}]};},
-      async read(path){calls.push(['read',path]);return {data:new TextEncoder().encode('server'),sha256:'a'.repeat(64)};}}});
+    files:{check(){},async list(){return {entries:[{name,directory:false},{name:'folder',directory:true}]};},
+      async version(path){calls.push(['version',path]);return version;},
+      async read(path){calls.push(['read',path]);return contents;}}});
   const run=(operation,args={})=>controller.execute({instanceId:'files-1',sessionId:'session-1',operation,args},{});
   return {controller,run,calls};
 }
@@ -48,4 +54,47 @@ test('Open With refuses an intervening file change before opening or activating 
   const f=fixture({activate:()=>true});await f.run('list');
   await assert.rejects(f.run('open',{path:'note.txt',openWith:'spreadsheet',expectedRevision:'b'.repeat(64)}),/changed/);
   assert.deepEqual(f.calls,[['read','note.txt']]);
+});
+
+
+test('a reviewed default open checks the revision before activating the existing editor and does not read bytes',async()=>{
+  const f=fixture({activate:()=>true,version:{sha256,acceptedRevision}});await f.run('list');
+  const result=await f.run('open',{path:'note.txt',expectedRevision:sha256,acceptedRevision});
+  assert.deepEqual(result,{status:'activated',path:'note.txt'});
+  assert.deepEqual(f.calls,[
+    ['version','note.txt'],
+    ['activate',{path:'note.txt',name:'note.txt',sessionId:'session-1',sourceInstanceId:'files-1'}]
+  ]);
+});
+
+test('a reviewed open forwards exact bytes and document identity to the default WebOS routing path',async()=>{
+  const name='Round One.game.json';
+  const f=fixture({name,version:{sha256,acceptedRevision},contents:{data,sha256,acceptedRevision}});
+  await f.run('list');
+  const result=await f.run('open',{path:name,expectedRevision:sha256,acceptedRevision});
+  assert.deepEqual(result,{status:'opened',path:name,sha256});
+  assert.deepEqual(f.calls.map(call=>call[0]),['version','activate','read','open']);
+  assert.deepEqual(f.calls.at(-1)[1],{path:name,name,sha256,acceptedRevision,data,
+    sessionId:'session-1',sourceInstanceId:'files-1'});
+});
+
+test('a new accepted revision prevents even activating an existing editor despite unchanged bytes',async()=>{
+  const f=fixture({activate:()=>true,version:{sha256,acceptedRevision:acceptedRevision.replace(/42$/,'43')}});
+  await f.run('list');
+  await assert.rejects(f.run('open',{path:'note.txt',expectedRevision:sha256,acceptedRevision}),/changed/);
+  assert.deepEqual(f.calls,[['version','note.txt']]);
+});
+
+test('a change while the default route prepares the file cannot open a different revision',async()=>{
+  const f=fixture({version:{sha256,acceptedRevision},contents:{data,sha256:'b'.repeat(64),acceptedRevision}});
+  await f.run('list');
+  await assert.rejects(f.run('open',{path:'note.txt',expectedRevision:sha256,acceptedRevision}),/changed/);
+  assert.deepEqual(f.calls.map(call=>call[0]),['version','activate','read']);
+});
+
+test('an invalid reviewed target cannot activate or read a file',async()=>{
+  const f=fixture();await f.run('list');
+  await assert.rejects(f.run('open',{path:'folder',expectedRevision:sha256}),/exact revision/);
+  await assert.rejects(f.run('open',{path:'note.txt',acceptedRevision}),/exact revision/);
+  assert.deepEqual(f.calls,[]);
 });

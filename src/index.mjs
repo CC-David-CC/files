@@ -33,7 +33,7 @@ const openWithAction = openChoices => defineFileAction({
 });
 const Remove = defineFileAction({id: 'webos_remove', requiresSelection: true, hotkeys: ['delete'], button: {name: 'Delete', toolbar: true, contextMenu: true, icon: ChonkyIconName.trash}});
 
-function ask({title, value, validate, choices, description, fieldLabel = 'Name', danger = false, items, signal, selectDestination, confirmLabel, cancelLabel = 'Cancel'}) {
+function ask({title, value, validate, choices, description, fieldLabel = 'Name', danger = false, items, signal, selectDestination, confirmLabel, cancelLabel = 'Cancel', trustedSubmit = false}) {
   if (signal.aborted) return Promise.resolve(null);
   const dialog = document.createElement('dialog'), form = document.createElement('form'), heading = document.createElement('h2'), actions = document.createElement('div');
   const input = !choices && value !== undefined ? document.createElement('input') : null;
@@ -108,9 +108,17 @@ function ask({title, value, validate, choices, description, fieldLabel = 'Name',
   return new Promise(resolve => {
     let done = false; const finish = result => { if (done) return; done = true; signal.removeEventListener('abort', abort); dialog.close(); dialog.remove(); resolve(result); };
     const abort = () => finish(null); signal.addEventListener('abort', abort, {once: true}); cancel.addEventListener('click', () => finish(null));
+    if (trustedSubmit) {
+      // A real click or keyboard activation of this button confirms the open.
+      // Synthetic form submission cannot approve an app command.
+      submit.addEventListener('click', event => {
+        event.preventDefault();
+        if (event.isTrusted && !submit.disabled) finish(true);
+      });
+    }
     form.addEventListener('submit', e => {
       e.preventDefault();
-      if (submit.disabled) return;
+      if (submit.disabled || trustedSubmit) return;
       finish(choices ? new FormData(form).get('application') : (input ? input.value : true));
     });
     dialog.addEventListener('cancel', e => { e.preventDefault(); finish(null); });
@@ -423,6 +431,13 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       return download('The device did not confirm sharing. Check for delivery before sending again.', result);
     }
   }
+  async function reviewOpen(item) {
+    const folder = ['My files', ...item.path.split('/').slice(0, -1)].join(' → ');
+    const confirmed = await ask({title: 'Open ' + item.name + '?', confirmLabel: 'Open', signal, trustedSubmit: true,
+      description: 'An app command requested this file from ' + folder + '.'});
+    if (!confirmed || signal.aborted) return {status: 'cancelled'};
+    return execute('open', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision});
+  }
   async function reviewMove(item, requested = false) {
     const selectDestination = pickMoveFolder && (async () => {
       const folder = await pickMoveFolder(signal);
@@ -451,7 +466,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       return current;
     }
     const inspect = commands.register({
-      id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-move and review-share.',
+      id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-open, review-move and review-share.',
       parameters: {query: 'Optional part of the name, up to 120 characters'}
     }, args => {
       if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'query') ||
@@ -497,14 +512,16 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       // Do not return the destination chosen privately in the move dialog.
       return {outcome:result.outcome, sourcePresent:result.locations[0].present, destinationPresent:result.locations[1].present};
     });
+    const open = temporary ? undefined : registerReview('review-open',
+      'Ask the user to open a file from this folder in its default application.', reviewOpen);
     const move = registerReview('review-move', 'Ask the user to choose a folder and confirm a file move. A cancelled dialog changes nothing.', reviewMove);
     const share = registerReview('review-share', 'Ask the user to review a single saved copy. Only the user can choose a device app or start a download.', reviewShare);
     const status = device && commands.register({
       id: 'inspect-sync', description: 'Check pending changes, conflicts and the last sync check on this device. Read only.',
       parameters: {}
     }, args => inspectDeviceStatus(args, () => activeMirror.current, available));
-    return () => { inspect(); locations(); move(); share(); status?.(); };
-  }, [commands, controller, execute, signal, pickMoveFolder, device, activeMirror]);
+    return () => { inspect(); locations(); open?.(); move(); share(); status?.(); };
+  }, [commands, controller, execute, signal, pickMoveFolder, temporary, device, activeMirror]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
     const list = browser.current?.querySelector('[role="list"]') ?? browser.current;

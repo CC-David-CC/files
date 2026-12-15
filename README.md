@@ -22,6 +22,8 @@ Only the saved version travels. A sent copy cannot be recalled. It gives the rec
 
 A signed-in assistant can request the same review with `review-share` using the exact `path` and view `revision` from `inspect-folder`. The command accepts no destination, recipient or automatic confirmation. You choose whether to prepare the file, use a device app or download it. Both paths check the selected revision through the existing download operation. The command returns only a status of `cancelled`, `handed-off` or `download-started`. Delivery still depends on the receiving app. Stale selections and folders are refused.
 
+A signed-in assistant can request **Open** with `review-open`, using the exact `path` and view `revision` returned by `inspect-folder`. You choose **Open** or **Cancel**. Files uses the same default application as its toolbar and checks the reviewed revision again. An already open document keeps its unsaved edits and receives focus.
+
 ## Storage and desktop integration
 
 An independently owned Chonky/React file-browser view. The historical `apps/system/files/` baseline, its tests, mirror features and dependency patch provenance remain preserved. The public `@webos/files` package uses the same pinned Chonky 0.3.10 and React 19.2.0 libraries with a new explicit server-authoritative domain controller. It does not load the old mirror/guest interface or report local browser writes as account saves.

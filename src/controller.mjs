@@ -113,18 +113,31 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
     },
     async open({path: value, openWith, expectedRevision, acceptedRevision}) {
       const selected = entry(value);
-      if (openWith !== undefined) {
-        if (selected.directory || typeof openWith !== 'string' || !/^[0-9a-f]{64}$/.test(expectedRevision || '')) {
-          throw TypeError('Choose one file and its exact revision.');
+      const pinned = openWith !== undefined || expectedRevision !== undefined || acceptedRevision !== undefined;
+      if (pinned && (selected.directory || !/^[0-9a-f]{64}$/.test(expectedRevision || '') ||
+          (openWith !== undefined && typeof openWith !== 'string'))) {
+        throw TypeError('Choose one file and its exact revision.');
+      }
+      revisionOptions(acceptedRevision);
+      const checkRevision = result => {
+        if (pinned && (result.sha256 !== expectedRevision ||
+            (acceptedRevision !== undefined && result.acceptedRevision !== acceptedRevision))) {
+          throw Error('This file changed. Select it again before opening.');
         }
-      } else {
+      };
+      if (openWith === undefined) {
         if (selected.directory) return refresh(selected.path);
+        if (pinned) {
+          // A reviewed open must still refer to the confirmed revision before
+          // activating a window. Activation leaves its unsaved edits alone.
+          const current = await files.version(selected.path);
+          check(); checkRevision(current);
+        }
         const activated = await activateFile({path: selected.path, name: selected.name, sessionId, sourceInstanceId: instanceId}); check();
         if (typeof activated !== 'boolean') throw TypeError('File activation must return a boolean.');
         if (activated) return {status: 'activated', path: selected.path};
       }
-      const result = await files.read(selected.path); check();
-      if (openWith !== undefined && (result.sha256 !== expectedRevision || (acceptedRevision !== undefined && result.acceptedRevision !== acceptedRevision))) throw Error('This file changed. Select it again before opening.');
+      const result = await files.read(selected.path); check(); checkRevision(result);
       const opened = await openFile({path: selected.path, name: selected.name, sha256: result.sha256, ...(result.acceptedRevision && {acceptedRevision:result.acceptedRevision}), data: result.data, sessionId, sourceInstanceId: instanceId, ...(openWith === undefined ? {} : {openWith})}); check();
       if (opened?.status === 'activated') return {status: 'activated', path: selected.path};
       return {status: 'opened', path: selected.path, sha256: result.sha256};
