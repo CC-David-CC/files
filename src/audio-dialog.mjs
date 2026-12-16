@@ -9,10 +9,15 @@ const stages = {
 
 // Both preparation and running the worker are read-only. Only a separate
 // trusted click on Save new copy may create a file.
-export async function showAudioConversion({temporary, reveal, ...options}) {
+export async function showAudioConversion({temporary, reveal, beforeShow, shown, ...options}) {
   const lifetime = new AbortController();
   const signal = AbortSignal.any([lifetime.signal,options.signal]);
   const copy = await prepareAudioCopy({...options,signal});
+  if (beforeShow) {
+    await beforeShow();
+    copy.check();
+    if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
+  }
   signal.throwIfAborted();
   const dialog = document.createElement('dialog');
   dialog.className = 'webos-files-dialog webos-audio-dialog';
@@ -140,6 +145,10 @@ export async function showAudioConversion({temporary, reveal, ...options}) {
       dialog.showModal();
       field.focus();
       field.setSelectionRange(0,field.value.lastIndexOf('.'));
+      if (shown) {
+        if (!dialog.open || !dialog.isConnected) throw Error('Could not show conversion options.');
+        shown();
+      }
     } catch (error) {
       reject(error);
       finish();
