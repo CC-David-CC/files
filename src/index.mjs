@@ -25,6 +25,13 @@ const Open = {
 const Rename = defineFileAction({id: 'webos_rename', ...singleFileAction, button: {name: 'Rename', toolbar: true, contextMenu: true, icon: ChonkyIconName.text}});
 const Move = defineFileAction({id: 'webos_move', ...singleFileAction, button: {name: 'Move', toolbar: true, contextMenu: true, icon: ChonkyIconName.folder}});
 const Download = defineFileAction({id: 'webos_download', ...singleFileAction, button: {name: 'Download', toolbar: true, contextMenu: true, icon: ChonkyIconName.download}});
+const askable = item => item && !item.isDir && /\.(txt|md|docx)$/i.test(item.name);
+const AskAIChat = defineFileAction({
+  id: 'webos_ask_ai_chat', requiresSelection: true, fileFilter: askable,
+  customVisibility: state => hasSingleFile(state) && askable(state.selectedFiles[0])
+    ? CustomVisibilityState.Default : CustomVisibilityState.Disabled,
+  button: {name: 'Ask AI Chat', toolbar: true, contextMenu: true, icon: ChonkyIconName.text},
+});
 const Share = defineFileAction({id: 'webos_share_copy', ...singleFileAction, button: {name: 'Share a copy', toolbar: true, contextMenu: true}});
 const openWithAction = openChoices => defineFileAction({
   id:'webos_open_with', ...singleFileAction,
@@ -189,7 +196,7 @@ function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   return {mirror, deviceInfo, activeMirror};
 }
 
-function FilesView({controller, ready, execute, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
+function FilesView({controller, ready, execute, askAIChat, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -577,7 +584,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
     if (event.id === Upload.id) { beginUpload(); return; }
     // Chonky's parent-arrow action already dispatches OpenFiles for the
     // breadcrumb parent. Handle that result once, not both notifications.
-    if (![ChonkyActions.OpenFiles.id, NewFolder.id, Rename.id, Move.id, Remove.id, Download.id, Share.id, OpenWith.id].includes(event.id)) return;
+    if (![ChonkyActions.OpenFiles.id, NewFolder.id, Rename.id, Move.id, Remove.id, Download.id, AskAIChat.id, Share.id, OpenWith.id].includes(event.id)) return;
     await task(async () => {
       if (event.id === ChonkyActions.OpenFiles.id) {
         const item = event.payload?.targetFile || event.payload?.files?.[0];
@@ -615,6 +622,12 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
         }
       }
       if (event.id === Move.id) await reviewMove(item);
+      if (event.id === AskAIChat.id) {
+        if (temporary || !askAIChat || item.directory || !askable(item) || !/^[a-f0-9]{64}$/.test(item.sha256))
+          throw Error('Choose a text, Markdown or DOCX file in My files.');
+        if (!askAIChat(item.path, item.sha256)) throw Error('Could not open AI Chat.');
+        return;
+      }
       if (event.id === Share.id) await reviewShare(item);
       if (event.id === Download.id) downloadCopy(await readCopy(item));
     }, event.id === ChonkyActions.OpenFiles.id);
@@ -681,7 +694,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
     h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onClickCapture: captureRowClick, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
       h(FileBrowser, {files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
-        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
+        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, ...(askAIChat && !temporary ? [AskAIChat] : []), Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
         h(FileNavbar),
         h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline', totalFileCount: listing.totalFileCount}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
@@ -692,7 +705,7 @@ function FilesView({controller, ready, execute, commands, signal, downloads, onR
       status));
 }
 
-export function mount({files, instanceId, sessionId, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
+export function mount({files, instanceId, sessionId, askAIChat, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -707,7 +720,7 @@ export function mount({files, instanceId, sessionId, commands, authority, author
   // its first read fails. Retry still needs the current session's authority.
   const retry = () => execute('list');
   const ready = retry(); ready.catch(() => {});
-  root.render(h(FilesView, {controller, ready, execute, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
+  root.render(h(FilesView, {controller, ready, execute, askAIChat, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const accountFolderChanged = files.temporary ? undefined :
     createAccountFolderRefresh(controller, execute, abort.signal);
