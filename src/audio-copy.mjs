@@ -21,7 +21,7 @@ export function copyNameError(name, format) {
 
 // Keep the source pin and converted bytes private to this single review.
 // A folder revision alone cannot identify a file replaced at the same path.
-export async function prepareAudioCopy({path, revision, execute, inspect, signal, createFFmpeg, openConflictMirror}) {
+export async function prepareAudioCopy({path, revision, execute, inspect, signal, createFFmpeg, openConflictMirror, expected}) {
   const initial = inspect();
   const row = initial.entries.find(item => item.path === path && !item.directory);
   const format = audioTarget(path);
@@ -58,6 +58,8 @@ export async function prepareAudioCopy({path, revision, execute, inspect, signal
     }
   }
   const source = await run('snapshot',{path});
+  if (expected && (source.acceptedRevision !== expected.acceptedRevision ||
+      source.sha256 !== expected.sha256 || source.bytes !== expected.bytes)) throw Error(changed);
   if (!pin.test(source.acceptedRevision) || !/^[0-9a-f]{64}$/.test(source.sha256) ||
       source.bytes !== row.bytes || source.path !== path || source.directory) throw Error(changed);
   if (source.bytes > MAX_AUDIO_INPUT_BYTES) throw Error('Choose a recording of 16 MiB or less.');
@@ -79,7 +81,7 @@ export async function prepareAudioCopy({path, revision, execute, inspect, signal
     if (item.acceptedRevision !== source.acceptedRevision || item.sha256 !== source.sha256 ||
         item.bytes !== source.bytes) throw Error(changed);
   }
-  return Object.freeze({path, format, suggested, validate, bytes:source.bytes,
+  return Object.freeze({path, format, suggested, validate, bytes:source.bytes,check:()=>{current();},
     convert: onStage => once(async () => {
       if (output) throw Error('The copy is already ready to save.');
       await checkDevice();

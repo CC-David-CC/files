@@ -1,5 +1,6 @@
 import {audioTarget} from './audio-conversion.mjs';
 import {showAudioConversion} from './audio-dialog.mjs';
+import {recordingReviews,presentRecording} from './audio-review.mjs';
 import {reviewedFiles} from './reviewed-files.mjs';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -205,7 +206,7 @@ function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   return {mirror, deviceInfo, activeMirror};
 }
 
-function FilesView({controller, ready, execute, askAIChat, createFFmpeg, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
+function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioReview, version, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -511,16 +512,38 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, command
       return current;
     }
     const disclosed = reviewedFiles();
+    const recordings = !temporary && createFFmpeg && audioReview ? recordingReviews(version) : undefined;
     let loading = true;
     const settled = () => { loading = false; };
     ready.then(settled, settled);
     const inspect = commands.register({
       id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-open, review-move and review-share.',
       parameters: {query: 'Optional part of the name, up to 120 characters'}
-    }, (args, context) => {
+    }, async (args, context) => {
       context?.signal?.throwIfAborted();
       if (loading) throw Object.assign(Error('Opening Files. Please wait.'), {code:'FILES_LOADING'});
-      return disclosed.inspect(available(), args);
+      recordings?.reset();
+      const state = available();
+      const result = disclosed.inspect(state, args);
+      const approval = recordings && context?.signal && audioReview(context.signal);
+      if (approval?.kind === 'list') {
+        await recordings.capture(approval,result,state,context.signal);
+        if (available().revision !== result.revision) throw Error('List the current folder again.');
+      }
+      return result;
+    });
+    const conversion = recordings && commands.register({
+      id:'review-convert', description:'Show conversion choices for a listed WAV or FLAC recording.',
+      parameters:{path:'Listed recording',revision:'Folder revision',format:'wav or flac'}
+    }, async (args,context) => {
+      const commandSignal = context?.signal;
+      const approval = commandSignal && audioReview(commandSignal);
+      if (!approval || document.querySelector('dialog[open]')) throw Error('Review the recording in Files.');
+      const state = available();
+      const expected = recordings.take(approval,args);
+      disclosed.validate(state,{path:args.path,revision:args.revision});
+      return presentRecording({approval,commandSignal,viewSignal:signal,present:options =>
+        convertSelected(args.path,{...options,revision:state.revision,expected})});
     });
     function registerReview(id, description, review) {
       return commands.register({id, description,
@@ -565,8 +588,8 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, command
       id: 'inspect-sync', description: 'Check pending changes, conflicts and the last sync check on this device. Read only.',
       parameters: {}
     }, args => inspectDeviceStatus(args, () => activeMirror.current, available));
-    return () => { inspect(); locations(); open?.(); move(); share(); status?.(); };
-  }, [commands, controller, execute, ready, signal, pickMoveFolder, temporary, device, activeMirror]);
+    return () => { recordings?.reset(); conversion?.(); inspect(); locations(); open?.(); move(); share(); status?.(); };
+  }, [commands, controller, execute, ready, signal, pickMoveFolder, temporary, device, activeMirror, createFFmpeg, audioReview, version]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
     const list = browser.current?.querySelector('[role="list"]') ?? browser.current;
@@ -605,11 +628,18 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, command
       return openItem(item);
     }, true);
   }
-  function convertSelected(path) {
+  function convertSelected(path, review = {}) {
     return task(async () => {
-      const saved = await showAudioConversion({path, revision:state.revision, execute, inspect:controller.inspect,
-        signal, createFFmpeg, temporary, openConflictMirror,
-        reveal:setRevealPath});
+      let saved;
+      try {
+        saved = await showAudioConversion({path, revision:state.revision, execute, inspect:controller.inspect,
+          signal, createFFmpeg, temporary, openConflictMirror,
+          reveal:setRevealPath,...review});
+      } catch (error) {
+        if (!review.signal?.aborted || signal.aborted) throw error;
+        setMessage('Conversion review cancelled. No file was created.');
+        return;
+      }
       if (signal.aborted) return;
       if (saved) setMessage('Saved ' + saved.path + (temporary ? ' in this tab. Download it before leaving.' : '.'));
       else setMessage('Conversion cancelled. No copy was saved.');
@@ -753,7 +783,7 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, command
       status));
 }
 
-export function mount({files, instanceId, sessionId, askAIChat, createFFmpeg, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
+export function mount({files, instanceId, sessionId, askAIChat, createFFmpeg, audioReview, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -768,7 +798,27 @@ export function mount({files, instanceId, sessionId, askAIChat, createFFmpeg, co
   // its first read fails. Retry still needs the current session's authority.
   const retry = () => execute('list');
   const ready = retry(); ready.catch(() => {});
-  root.render(h(FilesView, {controller, ready, execute, askAIChat, createFFmpeg, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
+  // A metadata read cannot use the regular snapshot operation here. Its
+  // busy and idle notifications change the very revision being captured.
+  async function version(path, state, commandSignal) {
+    const check = () => {
+      abort.signal.throwIfAborted();
+      commandSignal.throwIfAborted();
+      const view = controller.inspect();
+      if (view.disposed || view.busy || !view.hasListing || view.revision !== state.revision ||
+          view.directory !== state.directory || !view.entries.some(row => !row.directory && row.path === path)) {
+        throw Error('Files changed. List the folder again.');
+      }
+    };
+    check();
+    if (await authorize(authority,Object.freeze({instanceId,sessionId,operation:'snapshot',
+        directory:state.directory,path,destination:null})) !== true) throw Error('File inspection is unavailable.');
+    check();
+    const result = await files.version(path);
+    check();
+    return result;
+  }
+  root.render(h(FilesView, {controller, ready, execute, askAIChat, createFFmpeg, audioReview, version, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const accountFolderChanged = files.temporary ? undefined :
     createAccountFolderRefresh(controller, execute, abort.signal);

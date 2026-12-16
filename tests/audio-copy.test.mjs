@@ -48,6 +48,18 @@ function fixture() {
   return {prepare,execute,abort,auth,files,source,destination,records,put,opened,writes,reads,flac};
 }
 
+test('reject a same-byte replacement after listing and invalidate a stale pending dialog',async()=>{
+  const s=fixture();
+  const expected=await s.files.version(s.source);
+  s.put(s.source);
+  await assert.rejects(s.prepare({expected}),/original changed/);
+  const copy=await s.prepare({expected:await s.files.version(s.source)});
+  copy.check();
+  await s.execute('list',{path:'Music'});
+  assert.throws(()=>copy.check(),/folder changed/);
+  assert.deepEqual([s.reads,s.writes],[[],[]]);
+});
+
 test('copy names must be unused leaves with the matching extension', () => {
   for(const name of ['.flac','../a.flac','/tmp/a.flac','a\\b.flac','a#.flac','x%20.flac','x?.flac','a.wav',
     'a.flac ',' leading.flac','a\u202e.flac','http://host/a.flac','a\0.flac','ø'.repeat(126)+'.flac']) {
