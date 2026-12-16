@@ -1,3 +1,4 @@
+import {reviewedFiles} from './reviewed-files.mjs';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {FileBrowser, FileNavbar, FileToolbar, FileList, FileContextMenu, ChonkyActions, ChonkyIconName, CustomVisibilityState, defineFileAction} from '@samuelncui/chonky';
@@ -388,8 +389,8 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
     if (chain.some(folder => folder.id === item.id)) return execute('list', {path: item.id === '/' ? '' : item.id});
     return execute('open', {path: item.id});
   }
-  async function readCopy(item) {
-    return execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision});
+  async function readCopy(item, review) {
+    return execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision}, review);
   }
   function downloadCopy(result) {
     if (signal.aborted) return;
@@ -399,7 +400,9 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
     downloads.set(url, timer);
     try { link.click(); setMessage('Download started: ' + result.name); } finally { link.remove(); }
   }
-  async function reviewShare(item, requested = false) {
+  const controllerSignal = signal;
+  async function reviewShare(item, requested = false, review) {
+    const signal = review?.signal ?? controllerSignal;
     const cancel = () => {
       if (!signal.aborted) setMessage('Sharing cancelled.');
       return {status: 'cancelled'};
@@ -413,7 +416,7 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       const ok = await ask({title, signal, confirmLabel: 'Download copy',
         description: intro + '\n\n' + reason + ' Download it to send with another app. In Files, the recipient chooses Upload.'});
       if (!ok || signal.aborted) return cancel();
-      const result = prepared ?? await readCopy(item);
+      const result = prepared ?? await readCopy(item, review);
       if (signal.aborted) return cancel();
       downloadCopy(result);
       return {status: 'download-started'};
@@ -422,7 +425,7 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       return download('This browser cannot share directly.');
     }
     if (requested && !await ask({title, signal, description: intro, confirmLabel: 'Prepare copy'})) return cancel();
-    const result = await readCopy(item);
+    const result = await readCopy(item, review);
     if (signal.aborted) return cancel();
     if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
     // Preparing the snapshot before the final button keeps device sharing in the user gesture.
@@ -446,14 +449,20 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       return download('The device did not confirm sharing. Check for delivery before sending again.', result);
     }
   }
-  async function reviewOpen(item) {
+  async function reviewOpen(item, requested, {signal, commandSignal, revision}) {
     const folder = ['My files', ...item.path.split('/').slice(0, -1)].join(' → ');
     const confirmed = await ask({title: 'Open ' + item.name + '?', confirmLabel: 'Open', signal, trustedSubmit: true,
-      description: 'An app command requested this file from ' + folder + '.'});
+      description: 'An app command requested this file from ' + folder + '. ' +
+        (commandSignal ? 'Open the saved version in Text Editor or show the existing editor with its unsaved changes. ' : '') +
+        'My files / ' + item.path + (Number.isSafeInteger(item.bytes) ? ' (' + item.bytes + ' bytes)' : '')});
     if (!confirmed || signal.aborted) return {status: 'cancelled'};
-    return execute('open', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision});
+    const result = await execute('open', {path:item.path, expectedRevision:item.sha256, acceptedRevision:item.acceptedRevision},
+      {signal, commandSignal, revision});
+    signal.throwIfAborted();
+    return {status:result.status, path:item.path};
   }
-  async function reviewMove(item, requested = false) {
+  async function reviewMove(item, requested = false, review) {
+    const signal = review?.signal ?? controllerSignal;
     const selectDestination = pickMoveFolder && (async () => {
       const folder = await pickMoveFolder(signal);
       if (folder === null) return null;
@@ -465,7 +474,7 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
     if (destination !== null && !signal.aborted) {
       focusFileList();
       try {
-        return await execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision});
+        return await execute('move', {path: item.path, destination, expectedRevision: item.sha256, acceptedRevision:item.acceptedRevision}, review);
       } catch (error) {
         if (error.outcome !== 'unknown') throw error;
         throw Error('Move unconfirmed. Use Check locations before trying again.', {cause:error});
@@ -480,40 +489,40 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       if (current.busy || current.disposed || taskActive.current || signal.aborted) throw Error('Wait for Files to finish.');
       return current;
     }
+    const disclosed = reviewedFiles();
+    let loading = true;
+    const settled = () => { loading = false; };
+    ready.then(settled, settled);
     const inspect = commands.register({
       id: 'inspect-folder', description: 'Search up to 50 visible names in the current Files folder. Returns a view revision for review-open, review-move and review-share.',
       parameters: {query: 'Optional part of the name, up to 120 characters'}
-    }, args => {
-      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'query') ||
-          (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 120))) throw TypeError('Use a name filter only.');
-      const {directory, entries, revision, hasListing} = available();
-      if (!hasListing) throw Error('Folder contents are unavailable. Choose Refresh.');
-      const query = (args.query ?? '').trim().toLowerCase();
-      const matches = entries.filter(row => row.name.toLowerCase().includes(query));
-      return {directory, revision, total: matches.length, entries: matches.slice(0, 50).map(row => ({
-        name: row.name, path: row.path, directory: Boolean(row.directory)
-      }))};
+    }, (args, context) => {
+      context?.signal?.throwIfAborted();
+      if (loading) throw Object.assign(Error('Opening Files. Please wait.'), {code:'FILES_LOADING'});
+      return disclosed.inspect(available(), args);
     });
     function registerReview(id, description, review) {
       return commands.register({id, description,
         parameters: {path: 'Path returned by inspect-folder', revision: 'Current Files view revision'}
-      }, async args => {
-        if (!args || Array.isArray(args) || typeof args.path !== 'string' || !Number.isSafeInteger(args.revision) ||
-            Object.keys(args).some(k => !['path', 'revision'].includes(k))) throw TypeError('Supply a file path and the inspected revision.');
+      }, async (args, context) => {
+        const commandSignal = context?.signal;
+        const signal = commandSignal ? AbortSignal.any([controllerSignal, commandSignal]) : controllerSignal;
+        signal.throwIfAborted();
         const state = available();
-        if (state.revision !== args.revision || !state.entries.some(e => !e.directory && e.path === args.path)) {
-          throw Error('Inspect the current folder and choose an existing file.');
-        }
+        disclosed.validate(state, args, id === 'review-open' && !!commandSignal);
         if (document.querySelector('dialog[open]')) throw Error('Finish the current dialog first.');
         taskActive.current = true;
         setPending(true); setMessage(''); setCollision(null);
         try {
-          const item = await execute('snapshot', {path: args.path});
-          if (signal.aborted || item.directory || document.querySelector('dialog[open]')) throw Error('Files is no longer ready to review this item.');
-          return await review(item, true);
+          const item = await execute('snapshot', {path: args.path}, {signal, revision:state.revision});
+          if (signal.aborted || item.directory || item.path !== args.path || document.querySelector('dialog[open]')) throw Error('Files is no longer ready to review this item.');
+          // Snapshot emits busy/idle transitions. Bind the dialog to the resulting view.
+          const result = await review(item, true, {signal, commandSignal, revision:controller.inspect().revision});
+          if (!result?.committed) signal.throwIfAborted();
+          return result;
         } finally {
           taskActive.current = false;
-          if (!signal.aborted) setPending(false);
+          if (!controllerSignal.aborted) setPending(false);
         }
       });
     }
@@ -536,7 +545,7 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       parameters: {}
     }, args => inspectDeviceStatus(args, () => activeMirror.current, available));
     return () => { inspect(); locations(); open?.(); move(); share(); status?.(); };
-  }, [commands, controller, execute, signal, pickMoveFolder, temporary, device, activeMirror]);
+  }, [commands, controller, execute, ready, signal, pickMoveFolder, temporary, device, activeMirror]);
   function focusFileList() {
     // The selected row and its actions may disappear when the folder refreshes.
     const list = browser.current?.querySelector('[role="list"]') ?? browser.current;
@@ -711,7 +720,7 @@ export function mount({files, instanceId, sessionId, askAIChat, commands, author
   element.className = 'webos-files';
   const root = createRoot(element);
   let disposed = false;
-  const execute = (operation, args = {}) => controller.execute({instanceId, sessionId, operation, args}, authority);
+  const execute = (operation, args = {}, review) => controller.execute({instanceId, sessionId, operation, args}, authority, review);
   function dispose() { if (disposed) return; disposed = true; parentSignal?.removeEventListener('abort', dispose); abort.abort(); root.unmount(); controller.dispose(); for (const [url, timer] of downloads) { clearTimeout(timer); URL.revokeObjectURL(url); } downloads.clear(); element.remove(); }
   if (parentSignal?.aborted) { dispose(); throw new DOMException('Files startup cancelled.', 'AbortError'); }
   parentSignal?.addEventListener('abort', dispose, {once: true});

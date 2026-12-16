@@ -111,7 +111,12 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       if (selected.directory) return {...selected, sha256: null};
       const version = await files.version(selected.path); check(); return {...selected, ...version};
     },
-    async open({path: value, openWith, expectedRevision, acceptedRevision}) {
+    async open({path: value, openWith, expectedRevision, acceptedRevision}, review) {
+      const context = review?.commandSignal ? {commandSignal:review.commandSignal, sha256:expectedRevision, acceptedRevision} : {};
+      const active = () => {
+        check();
+        review?.signal.throwIfAborted();
+      };
       const selected = entry(value);
       const pinned = openWith !== undefined || expectedRevision !== undefined || acceptedRevision !== undefined;
       if (pinned && (selected.directory || !/^[0-9a-f]{64}$/.test(expectedRevision || '') ||
@@ -131,14 +136,14 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
           // A reviewed open must still refer to the confirmed revision before
           // activating a window. Activation leaves its unsaved edits alone.
           const current = await files.version(selected.path);
-          check(); checkRevision(current);
+          active(); checkRevision(current);
         }
-        const activated = await activateFile({path: selected.path, name: selected.name, sessionId, sourceInstanceId: instanceId}); check();
+        const activated = await activateFile({...context, path: selected.path, name: selected.name, sessionId, sourceInstanceId: instanceId}); active();
         if (typeof activated !== 'boolean') throw TypeError('File activation must return a boolean.');
         if (activated) return {status: 'activated', path: selected.path};
       }
-      const result = await files.read(selected.path); check(); checkRevision(result);
-      const opened = await openFile({path: selected.path, name: selected.name, sha256: result.sha256, ...(result.acceptedRevision && {acceptedRevision:result.acceptedRevision}), data: result.data, sessionId, sourceInstanceId: instanceId, ...(openWith === undefined ? {} : {openWith})}); check();
+      const result = await files.read(selected.path); active(); checkRevision(result);
+      const opened = await openFile({...context, path: selected.path, name: selected.name, sha256: result.sha256, ...(result.acceptedRevision && {acceptedRevision:result.acceptedRevision}), data: result.data, sessionId, sourceInstanceId: instanceId, ...(openWith === undefined ? {} : {openWith})}); active();
       if (opened?.status === 'activated') return {status: 'activated', path: selected.path};
       return {status: 'opened', path: selected.path, sha256: result.sha256};
     },
@@ -296,7 +301,8 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       emit();
     },
     subscribe(listener) { check(); listeners.add(listener); return () => listeners.delete(listener); },
-    async execute(request, authority) {
+    async execute(request, authority, review) {
+      review?.signal.throwIfAborted();
       check();
       if (!request || request.instanceId !== instanceId || request.sessionId !== sessionId || !Object.hasOwn(ops, request.operation)) throw Error('Explicit current Files instance and session target required.');
       // Bytes are explicit operation input, never returned by ordinary inspect.
@@ -357,9 +363,11 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       // Folder-relative writes must not drift to a different resource while
       // an asynchronous permission decision is pending.
       if (checking && capturedMove !== interrupted) throw Error('The pending move changed.');
+      review?.signal.throwIfAborted();
+      if (review && review.revision !== revision) throw Error('Files changed. Inspect the folder again.');
       if (directory !== capturedDirectory) throw Error('Files folder changed while authorization was pending.');
       if (busy) throw Error('A Files operation is already running.'); busy = true; error = ''; notice = ''; emit();
-      try { return await ops[operation](args); }
+      try { return await ops[operation](args, review); }
       catch (failure) { if (!disposed) { error = failure.message; if (failure.outcome === 'unknown') error += interrupted && ['move','rename'].includes(operation)
         ? ' Check the server using Check locations before trying again.' : ' Check the server before retrying.'; } throw failure; }
       finally { busy = false; if (!disposed) emit(); }

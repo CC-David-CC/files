@@ -98,3 +98,34 @@ test('an invalid reviewed target cannot activate or read a file',async()=>{
   await assert.rejects(f.run('open',{path:'note.txt',acceptedRevision}),/exact revision/);
   assert.deepEqual(f.calls,[]);
 });
+
+test('review signal reaches callbacks and revocation during read prevents launch',async()=>{
+  const controller=new AbortController(),signal=controller.signal;
+  let release;
+  const f=fixture({contents:new Promise(resolve=>{release=resolve;})});
+  await f.run('list');
+  const review={commandSignal:signal,signal,revision:f.controller.inspect().revision};
+  const pending=f.controller.execute({instanceId:'files-1',sessionId:'session-1',operation:'open',
+    args:{path:'note.txt',expectedRevision:sha256}}, {}, review);
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(f.calls.map(c=>c[0]),['version','activate','read']);
+  assert.equal(f.calls[1][1].commandSignal,signal);
+  controller.abort();
+  release({data,sha256});
+  await assert.rejects(pending,{name:'AbortError'});
+  assert.equal(f.calls.some(c=>c[0]==='open'),false);
+});
+
+test('a delayed approved selection must still belong to the reviewed folder view',async()=>{
+  const f=fixture(),signal=new AbortController().signal;
+  await f.run('list');
+  const review={commandSignal:signal,signal,revision:f.controller.inspect().revision};
+  const open=()=>f.controller.execute({instanceId:'files-1',sessionId:'session-1',operation:'open',
+    args:{path:'note.txt',expectedRevision:sha256}}, {}, review);
+  await f.run('list');
+  await assert.rejects(open(),/changed/);
+  assert.equal(f.calls.length,0);
+  review.revision=f.controller.inspect().revision;
+  await open();
+  assert.equal(f.calls.at(-1)[1].commandSignal,signal);
+});
