@@ -130,7 +130,10 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
           throw Error('This file changed. Select it again before opening.');
         }
       };
-      if (openWith === undefined) {
+      // A new audio copy may share a path with a previous open draft.
+      // Read the exact accepted copy before resolving its Audio Editor.
+      const exactCopy = review?.convertedCopy && pinned && acceptedRevision && /\.(wav|flac)$/i.test(value);
+      if (openWith === undefined && !exactCopy) {
         if (selected.directory) return refresh(selected.path);
         if (pinned) {
           // A reviewed open must still refer to the confirmed revision before
@@ -147,10 +150,27 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       if (opened?.status === 'activated') return {status: 'activated', path: selected.path};
       return {status: 'opened', path: selected.path, sha256: result.sha256};
     },
-    async import({name, blob}) {
+    async import({name, blob, path:source, expectedRevision, acceptedRevision}, review) {
       if (typeof name !== 'string' || name.includes('/')) throw TypeError('A filename is required.');
       const destination = path((directory ? directory + '/' : '') + name);
       // Immutable Blob capture and hashing are owned by Storage's real worker.
+      if (review?.convertedCopy) {
+        // Check the pinned source inside the authorized operation, immediately
+        // before create-only storage. Never turn a collision into replacement.
+        const selected = entry(source);
+        const version = await files.version(source);
+        check();
+        review.signal.throwIfAborted();
+        if (selected.directory || destination === source || !acceptedRevision ||
+            version.acceptedRevision !== acceptedRevision || version.sha256 !== expectedRevision) {
+          throw Error('The original changed. Refresh Files and select it again.');
+        }
+        const receipt = await files.write(destination, blob, null, {signal: review.signal});
+        check();
+        return confirmed({status:'saved',path:destination,sha256:receipt.sha256,
+          acceptedRevision:receipt.acceptedRevision,bytes:receipt.bytes,committed:true},
+          (files.temporary ? 'Saved in this tab: ' : 'Saved to your account: ') + name);
+      }
       const result = await files.write(destination, blob); check();
       return confirmed({status: 'saved', path: destination, sha256: result.sha256, committed: true}, (files.temporary ? 'Saved in this tab: ' : 'Saved to your account: ') + name);
     },

@@ -187,3 +187,36 @@
   margin: 4px 8px 0 0;
   padding-inline: 10px;
 }
+
+.webos-files-convert {
+  float: right;
+  margin-inline-start: 10px;
+  padding: 6px 14px;
+  min-height: 44px;
+  font: 600 14px sans-serif;
+  border: 1px solid var(--files-border);
+  border-radius: 5px;
+  background: var(--files-surface);
+  color: var(--files-text);
+}
+.webos-files-status:has(.webos-files-convert) { display: flow-root; }
+.webos-audio-dialog {
+  box-sizing: border-box;
+  width: min(28rem, 94vw);
+  max-width: 94vw;
+  max-height: 92dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 4vw, 20px);
+  line-height: 1.4;
+}
+.webos-audio-dialog h2 { margin: 0 0 .7rem; }
+.webos-audio-dialog p { margin: .65rem 0; }
+.webos-audio-dialog .webos-audio-target { font-weight: 600; }
+.webos-audio-dialog label[hidden] { display: none; }
+.webos-audio-dialog input { border-radius: 4px; min-height: 26px; font-size: 16px; }
+.webos-audio-dialog progress { width: 100%; }
+.webos-audio-dialog > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.webos-audio-dialog button { border-radius: 5px; }
+.webos-audio-dialog button:last-child:not(:disabled) { background: #205ba2; color: white; border-color: #205ba2; }
+.webos-audio-dialog button:disabled { opacity: .58; }

@@ -1,3 +1,5 @@
+import {audioTarget} from './audio-conversion.mjs';
+import {showAudioConversion} from './audio-dialog.mjs';
 import {reviewedFiles} from './reviewed-files.mjs';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -32,6 +34,12 @@ const AskAIChat = defineFileAction({
   customVisibility: state => hasSingleFile(state) && askable(state.selectedFiles[0])
     ? CustomVisibilityState.Default : CustomVisibilityState.Disabled,
   button: {name: 'Ask AI Chat', toolbar: true, contextMenu: true, icon: ChonkyIconName.text},
+});
+const Convert = defineFileAction({
+  id:'webos_convert_audio', requiresSelection:true,
+  customVisibility:state=>hasSingleFile(state) && audioTarget(state.selectedFiles[0].id)
+    ? CustomVisibilityState.Default : CustomVisibilityState.Disabled,
+  button:{name:'Convert audio',toolbar:false,contextMenu:true}
 });
 const Share = defineFileAction({id: 'webos_share_copy', ...singleFileAction, button: {name: 'Share a copy', toolbar: true, contextMenu: true}});
 const openWithAction = openChoices => defineFileAction({
@@ -197,7 +205,7 @@ function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   return {mirror, deviceInfo, activeMirror};
 }
 
-function FilesView({controller, ready, execute, askAIChat, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
+function FilesView({controller, ready, execute, askAIChat, createFFmpeg, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -213,7 +221,20 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
   const refreshSynced = React.useMemo(() => createSyncedListingRefresh(execute, () => {
     if (!signal.aborted) setRefreshRequest(value => value + 1);
   }), [execute, signal, state.directory]);
-  const browser = useRef(null);
+  const browser = useRef(null), fileBrowser = useRef(null);
+  const [revealPath, setRevealPath] = useState(null);
+  useEffect(() => {
+    // Chonky ignores a reveal before its refreshed file map has mounted.
+    // Only select the newly created row in the still-current folder.
+    if (!revealPath || !state.entries.some(item => item.path === revealPath)) return;
+    const frame = requestAnimationFrame(() => {
+      if (!signal.aborted && controller.inspect().directory === state.directory) {
+        fileBrowser.current?.revealFile(revealPath);
+      }
+      setRevealPath(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [revealPath, state.entries, state.directory, controller, signal]);
   const firstClick = useRef(null);
   const [retryOpen, setRetryOpen] = useState(false);
   const upload = useRef(null), uploadTarget = useRef(null), taskActive = useRef(false);
@@ -584,10 +605,25 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
       return openItem(item);
     }, true);
   }
+  function convertSelected(path) {
+    return task(async () => {
+      const saved = await showAudioConversion({path, revision:state.revision, execute, inspect:controller.inspect,
+        signal, createFFmpeg, temporary, openConflictMirror,
+        reveal:setRevealPath});
+      if (signal.aborted) return;
+      if (saved) setMessage('Saved ' + saved.path + (temporary ? ' in this tab. Download it before leaving.' : '.'));
+      else setMessage('Conversion cancelled. No copy was saved.');
+    });
+  }
   async function action(event) {
     if (event.id === ChonkyActions.ChangeSelection.id) {
       const paths = event.payload?.selection;
       setSelectedPath(paths?.size === 1 ? paths.values().next().value : null);
+      return;
+    }
+    if (event.id === Convert.id) {
+      const selection = event.state?.selectedFilesForAction ?? event.state?.selectedFiles;
+      if (selection?.length === 1 && !selection[0].isDir) await convertSelected(selection[0].id);
       return;
     }
     if (event.id === Upload.id) { beginUpload(); return; }
@@ -702,19 +738,22 @@ function FilesView({controller, ready, execute, askAIChat, commands, signal, dow
     h('input', {type: 'file', multiple: true, hidden: true, ref: upload, 'aria-label': 'Upload account files'}),
     h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onClickCapture: captureRowClick, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
-      h(FileBrowser, {files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
-        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, ...(askAIChat && !temporary ? [AskAIChat] : []), Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
+      h(FileBrowser, {ref:fileBrowser, files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
+        iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, ...(createFFmpeg ? [Convert] : []), ...(askAIChat && !temporary ? [AskAIChat] : []), Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
         h(FileNavbar),
         h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline', totalFileCount: listing.totalFileCount}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
           h(ChonkyIconFA, {icon: ChonkyIconName.upload}), 'Upload'))),
         h(FileList, {loading: listing.loading}), h(FileContextMenu))),
     h('div', {className: 'webos-files-status', role: 'status', tabIndex: -1, ref: conflictFocus},
+      selectedItem && !selectedItem.isDir && createFFmpeg && audioTarget(selectedPath) &&
+        h('button',{type:'button',className:'webos-files-convert',disabled:pending||state.busy,
+          onClick:()=>convertSelected(selectedPath)},'Convert'),
       selectedItem && h('div', {className:'webos-files-selected'}, 'Selected ', h('bdi', null, selectedItem.name),
         selectedSize && h('span', {className:'webos-files-selected-size'}, ' · Size: ', selectedSize)),
       status));
 }
 
-export function mount({files, instanceId, sessionId, askAIChat, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
+export function mount({files, instanceId, sessionId, askAIChat, createFFmpeg, commands, authority, authorize, openFile, activateFile, signal: parentSignal, onRefresh, onDirectoryChange, openChoices = () => [], resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing}) {
   const abort = new AbortController(), downloads = new Map(), element = document.createElement('div');
   const controller = createFilesController({files, instanceId, sessionId, authorize, openFile, activateFile, openConflictMirror, signal: abort.signal});
   element.className = 'webos-files';
@@ -729,7 +768,7 @@ export function mount({files, instanceId, sessionId, askAIChat, commands, author
   // its first read fails. Retry still needs the current session's authority.
   const retry = () => execute('list');
   const ready = retry(); ready.catch(() => {});
-  root.render(h(FilesView, {controller, ready, execute, askAIChat, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
+  root.render(h(FilesView, {controller, ready, execute, askAIChat, createFFmpeg, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const accountFolderChanged = files.temporary ? undefined :
     createAccountFolderRefresh(controller, execute, abort.signal);
