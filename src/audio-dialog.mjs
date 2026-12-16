@@ -74,8 +74,14 @@ export async function showAudioConversion({temporary, reveal, ...options}) {
     cancel.addEventListener('click',dismiss);
     dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
     options.signal.addEventListener('abort',finish,{once:true});
+    // This control changes from Convert to Save and then Open. Consume one
+    // activation per gesture, including when a fast operation refocuses it.
+    // Fresh keyboard and accessibility activations have click detail zero.
+    dialog.addEventListener('keydown',event=>{
+      if (event.target !== field && event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    });
     submit.addEventListener('click',async event=>{
-      if (!event.isTrusted || busy || signal.aborted || submit.disabled || submit.hidden) return;
+      if (!event.isTrusted || event.detail > 1 || busy || signal.aborted || submit.disabled || submit.hidden) return;
       busy = true;
       submit.disabled = field.disabled = true;
       progress.hidden = false;

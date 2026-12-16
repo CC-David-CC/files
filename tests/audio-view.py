@@ -78,7 +78,16 @@ with sync_playwright() as pw:
         field.fill('../escape.flac')
         expect(button(dialog,'Convert')).to_be_disabled()
         field.fill('new.flac')
-        button(dialog,'Convert').click()
+        # A rapid double-click or a held Enter must not create a file.
+        submit = button(dialog,'Convert')
+        if width > 500:
+            submit.dblclick(delay=90)
+        else:
+            submit.focus()
+            page.keyboard.down('Enter')
+            expect(button(dialog,'Save new copy')).to_be_enabled()
+            page.keyboard.down('Enter')  # Trusted key repeat on the same control.
+            page.keyboard.up('Enter')
         expect(button(dialog,'Save new copy')).to_be_enabled()
         assert page.evaluate("async()=>!(await files.list()).entries.some(e=>e.name==='new.flac')")
         page.evaluate("()=>files.write('new.flac',new Uint8Array([1]))")
@@ -87,10 +96,17 @@ with sync_playwright() as pw:
         field.fill('verified.flac')
         page.evaluate("()=>document.querySelector('dialog button:last-child').click()")
         assert page.evaluate("async()=>!(await files.list()).entries.some(e=>e.name==='verified.flac')")
-        button(dialog,'Save new copy').click()
+        # A deliberate fresh key saves the selected leaf after the collision.
+        # Holding it must not also open a new editor.
+        button(dialog,'Save new copy').focus()
+        page.keyboard.down('Enter')
+        expect(button(dialog,'Open copy')).to_be_enabled()
+        page.keyboard.down('Enter')
+        page.keyboard.up('Enter')
+        assert page.evaluate('window.opened === undefined')
         expect(button(dialog,'Open copy')).to_be_visible()
         expect(page.locator('.webos-files-selected')).to_contain_text('verified.flac')
-        button(dialog,'Open copy').click()
+        button(dialog,'Open copy').press('Enter')
         expect(dialog).to_have_count(0)
         assert page.evaluate("async()=>opened==='verified.flac' && (await files.version('tone.wav')).acceptedRevision===original.acceptedRevision && (await files.read('new.flac')).data.length===1")
         assert not errors, errors
