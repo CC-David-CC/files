@@ -1,5 +1,7 @@
 # Files
 
+[Browser QCodex 0.179 in Files](docs/browser-qcodex-179.md) covers opening the right document, converting a recording and verifying saved copies.
+
 ## Find a saved file
 
 In your account, choose **Search files** and enter all or part of a filename. Press **Enter** or choose **Search**. Matching ignores capitalization. To search just the open folder, select **This folder only**. The toolbar filter also stays in the current folder.
