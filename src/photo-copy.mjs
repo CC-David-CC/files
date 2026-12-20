@@ -1,3 +1,4 @@
+import {prepareVectorInput,verifyVectorOutput} from './vector-artwork.mjs';
 import {createCheckedCopy} from './checked-copy.mjs';
 
 const messages = Object.freeze({
@@ -13,7 +14,25 @@ const messages = Object.freeze({
   unconfirmed_save:'The new PNG could not be verified. Check Files before doing anything else. Do not retry automatically.'
 });
 
+const vectorMessages = Object.freeze({
+  ...messages,
+  invalid_input:'Give a full /workspace/ SVG path, a horizontal flip and a different SVG filename in the same folder.',
+  unavailable:'Check VectorCraft and Files. The copy was not confirmed.',
+  unsupported_photo:'Choose a simple SVG under 256 KiB with one to 128 solid rectangles on one artboard.',
+  photo_failed:'The mirrored vector export was not verified. Check VectorCraft and Files before trying again.',
+  destination_exists:'That copy name is already in use. Choose a different SVG filename.',
+  unconfirmed_save:'The new SVG could not be verified. Check Files before doing anything else. Do not retry automatically.'
+});
+
+export function vectorFailure(error) {
+  return safeMessage(error,vectorMessages);
+}
+
 export function photoFailure(error) {
+  return safeMessage(error,messages);
+}
+
+function safeMessage(error,messages) {
   try {
     if (typeof error?.code === 'string' && Object.hasOwn(messages,error.code)) return messages[error.code];
   } catch {}
@@ -49,9 +68,16 @@ export async function pngSize(bytes,digest) {
     else if (!['PLTE','sRGB','gAMA','cHRM','pHYs','sBIT','tRNS','bKGD','tIME','tEXt'].includes(type)) return;
   }
 }
-async function pixels(bytes,{width,height}) {
-  const image = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+async function pixels(bytes,{width,height},vector) {
+  let image,url;
   try {
+    if (vector) {
+      // Only the normalized geometry is decoded, never arbitrary SVG.
+      image = new Image();
+      url = URL.createObjectURL(new Blob([bytes],{type:'image/svg+xml'}));
+      image.src=url;
+      await image.decode();
+    } else image = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
     if (image.width!==width || image.height!==height) throw Error();
     const canvas = new OffscreenCanvas(width,height);
     const ctx = canvas.getContext('2d',{willReadFrequently:true});
@@ -59,15 +85,23 @@ async function pixels(bytes,{width,height}) {
     const data = ctx.getImageData(0,0,width,height).data;
     canvas.width=canvas.height=1;
     return new Uint32Array(data.buffer,data.byteOffset,width*height);
-  } finally { image.close(); }
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+    else image?.close?.();
+  }
 }
 
-export function flipPhotoCopy(options) {
+export const flipPhotoCopy = options => flipArtwork(options,false);
+export const flipVectorCopy = options => flipArtwork(options,true);
+
+function flipArtwork(options,vector) {
+  const ext=vector?'svg':'png';
+  const accepts=vector ? name=>/^.+\.svg$/iu.test(name) && !/["<>|]/u.test(name) : png;
   const {output,editPhoto}=options;
   return createCheckedCopy(options,{
-    available:typeof editPhoto==='function',messages,formatFor:name=>png(name)&&'png',
-    validNames:(source,name)=>png(name)&&name.normalize('NFC').toLowerCase()!==source.normalize('NFC').toLowerCase(),
-    maxBytes:16*1024*1024,unsupported:'unsupported_photo',
+    available:typeof editPhoto==='function',messages:vector?vectorMessages:messages,formatFor:name=>accepts(name)&&ext,
+    validNames:(source,name)=>accepts(name)&&name.normalize('NFC').toLowerCase()!==source.normalize('NFC').toLowerCase(),
+    maxBytes:vector?262144:16*1024*1024,unsupported:'unsupported_photo',
     async prepare({path,expected,execute,inspect,signal,device,guard,digest,stop,stage}) {
       const run = (operation,args) => execute(operation,args,{
         revision:inspect().revision,signal,convertedCopy:operation==='import'
@@ -78,26 +112,28 @@ export function flipPhotoCopy(options) {
       const source=await run('download',binding);
       if (source.data?.byteLength!==expected.bytes || await digest(source.data)!==sha256) stop('source_changed');
       stage('unsupported_photo');
-      const size=await pngSize(source.data,digest);
+      const size=vector ? prepareVectorInput(source.data) : await pngSize(source.data,digest);
       if (!size) stop('unsupported_photo');
-      const before=await pixels(source.data,size);
+      const input=vector ? size.bytes : source.data;
+      const before=await pixels(input,size,vector);
       stage('photo_failed');
-      const {width,height,bytes}=await editPhoto(path.split('/').at(-1),source.data.slice().buffer);
+      const {width,height,bytes,objects}=await editPhoto(path.split('/').at(-1),input.slice().buffer);
       guard();
-      const afterSize=await pngSize(bytes,digest);
+      const afterSize=vector ? verifyVectorOutput(bytes,size) : await pngSize(bytes,digest);
+      if (vector && objects!==size.objects) stop('photo_failed');
       if (width!==size.width || height!==size.height || afterSize?.width!==width || afterSize.height!==height)
         stop('photo_failed');
-      const after=await pixels(bytes,size);
+      const after=await pixels(vector ? afterSize.bytes : bytes,size,vector);
       for (let y=0; y<height; y++) {
         for (let x=0; x<width; x++) {
           if (before[y*width+x]!==after[y*width+width-1-x]) stop('photo_failed');
         }
       }
-      const blob=new Blob([bytes],{type:'image/png'});
+      const blob=new Blob([bytes],{type:vector?'image/svg+xml':'image/png'});
       return {info:{...size,bytes:blob.size},save:()=>run('import',{
         ...binding,expectedDirectory:inspect().directory,name:output,blob
       })};
     },
-    summary:({width,height})=>({width,height,operation:'flipped horizontally'})
+    summary:({width,height,objects})=>({width,height,...(vector && {objects}),operation:'flipped horizontally'})
   });
 }

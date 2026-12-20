@@ -240,3 +240,20 @@ before requesting another export.
 
 Chromium with software rendering passed the synthetic 96 × 64 PNG case.
 Real account sync and a physical phone remain separate acceptance checks.
+
+## Verifying a mirrored VectorCraft drawing
+
+Use a distinct SVG filename in the source folder. The input may contain
+one to 128 solid rectangles on an integer artboard up to 4,096 pixels on
+each side and 4,194,304 pixels in total. The source limit is 256 KiB.
+A responsive SVG can omit both dimensions when the viewBox defines the
+whole artboard. The importer rebuilds accepted geometry and colors,
+including the editor’s own simple grouped export. Other drawing features
+require manual work.
+
+Files compares the number of objects, dimensions and every decoded
+pixel with a horizontal reflection before creating the copy. It checks
+the source revision again and verifies the saved bytes and new revision
+after creation. Keep the original and check Files if confirmation fails.
+The isolated browser checks use temporary storage. Live sync and
+physical phone testing remain open.
