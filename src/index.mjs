@@ -1,6 +1,8 @@
 import {audioTarget} from './audio-conversion.mjs';
 import {showAudioConversion} from './audio-dialog.mjs';
 import {recordingReviews,presentRecording} from './audio-review.mjs';
+import {createFileSearch} from './search.mjs';
+import {SearchFiles} from './search-dialog.mjs';
 import {reviewedFiles} from './reviewed-files.mjs';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -206,7 +208,7 @@ function useMirrorListing(openListing, directory, signal, temporary, recheck) {
   return {mirror, deviceInfo, activeMirror};
 }
 
-function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioReview, version, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
+function FilesView({controller, ready, execute, search, askAIChat, createFFmpeg, audioReview, version, commands, signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing, temporary, darkMode}) {
   const OpenWith = React.useMemo(() => openWithAction(openChoices), [openChoices]);
   const [state, setState] = useState(controller.inspect), [message, setMessage] = useState(''), [pending, setPending] = useState(false), [dropActive, setDropActive] = useState(false);
   const [selectedPath, setSelectedPath] = useState(null);
@@ -224,6 +226,37 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioRe
   }), [execute, signal, state.directory]);
   const browser = useRef(null), fileBrowser = useRef(null);
   const [revealPath, setRevealPath] = useState(null);
+  const [searchSelection, setSearchSelection] = useState(null);
+  const searchTarget = useRef(null);
+  function revealSearch(file, trigger) {
+    firstClick.current = null;
+    setSelectedPath(null);
+    setMessage('');
+    searchTarget.current = file;
+    // Remount the list once to drop a previous folder's local Chonky filter.
+    // The normal Filter and navigation controls remain available.
+    setSearchSelection(previous => ({file, trigger, key:(previous?.key ?? 0) + 1}));
+  }
+  useEffect(() => {
+    if (!searchSelection) return;
+    const {file, trigger} = searchSelection;
+    const {path} = file;
+    const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+    if (state.directory !== parent) { searchTarget.current = null; return; }
+    if (!state.entries.some(item => !item.directory && item.path === path)) return;
+    let frame, attempts = 0;
+    const show = () => {
+      if (signal.aborted || controller.inspect().directory !== parent || searchTarget.current !== file) return;
+      if (!fileBrowser.current?.getFileSelection().has(path)) fileBrowser.current?.revealFile(path);
+      const row = [...browser.current.querySelectorAll('[role="listitem"][data-chonky-context-file-id]')]
+        .find(item => item.dataset.chonkyContextFileId === path);
+      if (row && fileBrowser.current?.getFileSelection().has(path)) {
+        if (document.activeElement === trigger || document.activeElement === document.body) row.focus({preventScroll:true});
+      } else if (++attempts < 12) frame = requestAnimationFrame(show);
+    };
+    frame = requestAnimationFrame(show);
+    return () => cancelAnimationFrame(frame);
+  }, [searchSelection, state.directory, controller, signal]);
   useEffect(() => {
     // Chonky ignores a reveal before its refreshed file map has mounted.
     // Only select the newly created row in the still-current folder.
@@ -409,7 +442,10 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioRe
   }
   function openItem(item) {
     if (chain.some(folder => folder.id === item.id)) return execute('list', {path: item.id === '/' ? '' : item.id});
-    return execute('open', {path: item.id});
+    // A server refresh may replace the file without changing its pathname.
+    // Keep the search result's identity through the existing Open operation.
+    const pinned = searchTarget.current;
+    return execute('open', pinned?.path === item.id ? pinned : {path: item.id});
   }
   async function readCopy(item, review) {
     return execute('download', {path: item.path, expectedRevision: item.sha256, acceptedRevision: item.acceptedRevision}, review);
@@ -670,6 +706,11 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioRe
         const selection = event.state?.selectedFiles || [];
         if (selection.length !== 1 || selection[0].isDir) throw Error('Select one file to open.');
         const item = await selected(event);
+        const pinned = searchTarget.current;
+        if (pinned?.path === item.path &&
+            (pinned.expectedRevision !== item.sha256 || pinned.acceptedRevision !== item.acceptedRevision)) {
+          throw Error('This file changed. Search again before opening.');
+        }
         const choices = resolveOpenChoices ? await resolveOpenChoices(item) : openChoices(item.path);
         if (choices.length < 2 || signal.aborted) return;
         const opener = await ask({title:'Open '+item.name+' with',fieldLabel:'Application',choices,signal});
@@ -728,6 +769,7 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioRe
     }},
     h('div', {className: 'webos-files-bar'}, h('strong', null, 'My files'), h('span', null, temporary ? 'This browser tab' : 'Account storage',
         sync && h('small', {className:'webos-files-sync-label'}, sync.label)),
+      search && h(SearchFiles, {search, state, pending, reveal:revealSearch}),
       h('button', {type: 'button', disabled: state.busy || pending, onClick: () => task(async () => {
         try {
           await execute('list');
@@ -768,7 +810,7 @@ function FilesView({controller, ready, execute, askAIChat, createFFmpeg, audioRe
     h('input', {type: 'file', multiple: true, hidden: true, ref: upload, 'aria-label': 'Upload account files'}),
     h('div', {className: 'webos-files-browser', ref: browser, 'aria-busy': state.busy || pending || !!listing.loading, onClickCapture: captureRowClick, onKeyDownCapture: openFocusedItem},
       dropActive && h('div', {className: 'webos-files-drop-overlay', 'aria-hidden': true}, 'Drop files to upload to ' + (state.directory || 'My files')),
-      h(FileBrowser, {ref:fileBrowser, files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
+      h(FileBrowser, {key:searchSelection?.key, ref:fileBrowser, files, i18n: listing.i18n, folderChain: chain, onFileAction: action, darkMode,
         iconComponent: ChonkyIconFA, fileActions: [Upload, Open, NewFolder, OpenWith, Rename, Move, Download, ...(createFFmpeg ? [Convert] : []), ...(askAIChat && !temporary ? [AskAIChat] : []), Share, Remove], disableDefaultFileActions: [ChonkyActions.DeleteFiles.id], disableDragAndDrop: true, clearSelectionOnOutsideClick: false},
         h(FileNavbar),
         h('div', {className: 'webos-files-toolbar'}, h(FileToolbar, {layout: 'inline', totalFileCount: listing.totalFileCount}, h('button', {type: 'button', className: 'webos-files-upload', disabled: state.busy || pending, onClick: beginUpload},
@@ -818,7 +860,8 @@ export function mount({files, instanceId, sessionId, askAIChat, createFFmpeg, au
     check();
     return result;
   }
-  root.render(h(FilesView, {controller, ready, execute, askAIChat, createFFmpeg, audioReview, version, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
+  const search = createFileSearch({files, instanceId, sessionId, authority, authorize, controller, execute, signal:abort.signal});
+  root.render(h(FilesView, {controller, ready, execute, search, askAIChat, createFFmpeg, audioReview, version, commands, signal: abort.signal, downloads, onRefresh, onDirectoryChange, openChoices, resolveOpenChoices, pickMoveFolder, openConflictMirror, openTemporaryListing,
     temporary: files.temporary === true, darkMode}));
   const accountFolderChanged = files.temporary ? undefined :
     createAccountFolderRefresh(controller, execute, abort.signal);

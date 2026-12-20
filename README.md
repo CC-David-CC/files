@@ -1,5 +1,13 @@
 # Files
 
+## Find a saved file
+
+In your account, choose **Search files** and enter all or part of a filename. Press **Enter** or choose **Search**. Matching ignores capitalization. To search just the open folder, select **This folder only**. The toolbar filter also stays in the current folder.
+
+If several files have the same name, compare the full folder paths. Select a result to go to its folder and highlight that file. Use **Open** or press **Enter** on the selected row when ready. **Escape** closes search without opening a file.
+
+Search uses saved account names and checks the versions of the results. It does not search file contents. If the account is too large for a complete list, open a likely folder and use **This folder only**. Search again if the file changes.
+
 ## Check an interrupted move or rename
 
 If the connection drops after you confirm a change, choose **Check locations**. Files looks for the original and destination names in the two folders. This reads the folders once each and never sends a second move. Open the files to verify their contents before you try again. A matching name can belong to a file that was already there.
