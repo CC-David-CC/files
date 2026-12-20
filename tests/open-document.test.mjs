@@ -12,7 +12,7 @@ function fixture(paths) {
 test('the exact filename or absolute workspace path identifies a supported app',()=>{
   assert.equal(descriptor.id,'open_document');
   assert.deepEqual(descriptor.parameters.required,['file']);
-  for(const [ext,id] of Object.entries({docx:'wordcraft',xlsx:'gridcraft',pptx:'deckcraft',pdf:'pdfcraft',dxf:'cadcraft'})){
+  for(const [ext,id] of Object.entries({docx:'wordcraft',xlsx:'gridcraft',pptx:'deckcraft',pdf:'pdfcraft',sc:'solidcraft',dxf:'cadcraft'})){
     const name="O'Brien “Guide”."+ext.toUpperCase();
     assert.deepEqual(documentQuery(name),{app:id,name,path:null});
     assert.equal(documentQuery('/workspace/Dept A/'+name).path,'Dept A/'+name);
@@ -70,4 +70,16 @@ test('equal presentation names retain both paths and reject a folder change befo
   await lookup.verify(()=>{});
   entries.push({path:'Shipments/Week 3/Report.pptx',directory:false});
   await assert.rejects(lookup.verify(()=>{}),/Choose the saved document/);
+});
+
+test('a SolidCraft choice cannot move to a different folder or a replacement part',async()=>{
+  const a='Parts/Old/Plate.sc',b='Parts/New/Plate.sc';
+  const {files,entries}=fixture([a,b,'Parts/Plate.dxf']);
+  const query=documentQuery('/workspace/'+a);
+  assert.equal(query.app,'solidcraft');
+  const result=await findDocuments(files,query,()=>{});
+  assert.deepEqual(result.rows.map(row=>row.path),[b,a]);
+  await result.verify(()=>{});
+  entries.push({path:'Another/Plate.sc',directory:false});
+  await assert.rejects(result.verify(()=>{}),/Choose the saved document/);
 });
