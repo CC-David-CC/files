@@ -105,7 +105,8 @@ export function createFilesController({files, instanceId, sessionId, authorize, 
       }
       return {outcome:'unknown', locations:structuredClone(observations)};
     },
-    list: ({path: destination = directory}) => refresh(destination),
+    list: ({path: destination = directory}, review) =>
+      refresh(destination, review?.signal && (() => !review.signal.aborted)),
     async snapshot({path: value}) {
       const selected = entry(value);
       if (selected.directory) return {...selected, sha256: null};

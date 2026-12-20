@@ -220,3 +220,42 @@
 .webos-audio-dialog button { border-radius: 5px; }
 .webos-audio-dialog button:last-child:not(:disabled) { background: #205ba2; color: white; border-color: #205ba2; }
 .webos-audio-dialog button:disabled { opacity: .58; }
+
+.webos-files-bar { flex-wrap: wrap; gap: 6px; }
+.webos-files-bar > span { min-width: 6em; }
+.webos-files-bar > button { white-space: nowrap; }
+.webos-files-search {
+  width: min(29rem, 90vw);
+  max-height: 85dvh;
+  box-sizing: border-box;
+  padding: 16px;
+  overflow: auto;
+}
+.webos-files-search :is(header, form, label, footer) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.webos-files-search :is(header, footer) { justify-content: space-between; }
+.webos-files-search h2 { margin: 0; font-size: 18px; }
+.webos-files-search form { margin-top: 12px; }
+.webos-files-search input[type=search] {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  font-size: 16px;
+  padding: 9px;
+  border-radius: 4px;
+}
+.webos-files-search label { flex-direction: row; min-height: 44px; cursor: pointer; }
+.webos-files-search input[type=checkbox] { width: 18px; height: 18px; margin: 0; padding: 0; }
+.webos-files-search p { margin: 12px 0; }
+.webos-files-search p:empty { margin: 0; }
+.webos-files-search ul { padding: 0; margin: 0 0 10px; list-style: none; }
+.webos-files-search li + li { margin-top: 6px; }
+.webos-files-search li button { width: 100%; text-align: start; padding: 9px 12px; font: inherit; }
+.webos-files-search li button:hover { background: var(--files-raised); }
+.webos-files-search bdi, .webos-files-search .search-folder { display: block; overflow-wrap: anywhere; }
+.webos-files-search .search-folder { color: var(--files-muted); font-size: 13px; }
+.webos-files-search li .search-folder { margin-top: 4px; }
