@@ -226,3 +226,17 @@ A cancelled conversion can race a save already sent to storage.
 Check Files before retrying an unconfirmed save. An unrelated tab or a
 different account cannot receive the folder refresh from this tool.
 The existing chat review dialog and manual controls remain available.
+
+### Verified PhotoCraft exports
+
+The browser routes `mcp__photocraft__flip_copy` through the same signed
+Files controller as the audio conversion workflow. It checks the source
+digest, accepted revision, pending device edits and filename before
+opening a new project. A second decoder compares every pixel with the
+horizontally mirrored source. A single create-only operation writes the
+PNG. A readback must match the exported bytes and the newly assigned
+revision. Losing confirmation leaves an uncertain outcome. Check Files
+before requesting another export.
+
+Chromium with software rendering passed the synthetic 96 × 64 PNG case.
+Real account sync and a physical phone remain separate acceptance checks.
