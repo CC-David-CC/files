@@ -207,3 +207,22 @@ For a signed-in command, inspect the folder again after Refresh. If
 `review-open` reports that Files is busy or the folder changed, the old
 selection cannot open a file. Check the new listing and ask the user to
 confirm the intended file again.
+
+## Convert a recording
+
+Select a 16-bit WAV or FLAC file and choose **Convert audio**.
+Use **Convert**, choose a new name in that folder and save the copy.
+Play both files and check that they have the same duration. If the name
+is already in use, keep the existing file and choose a new name.
+
+The signed browser qcodex review also exposes `mcp__files__convert_audio`.
+It accepts the exact `/workspace/` file path and a new filename.
+It uses the Files controller, the same local FFmpeg worker and the same
+16 MiB input and 15 MiB decoded limits. The command refuses to replace
+an existing file. It reopens the stored bytes and checks the original
+revision before returning a confirmed path and duration.
+
+A cancelled conversion can race a save already sent to storage.
+Check Files before retrying an unconfirmed save. An unrelated tab or a
+different account cannot receive the folder refresh from this tool.
+The existing chat review dialog and manual controls remain available.
