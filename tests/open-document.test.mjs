@@ -12,7 +12,7 @@ function fixture(paths) {
 test('the exact filename or absolute workspace path identifies a supported app',()=>{
   assert.equal(descriptor.id,'open_document');
   assert.deepEqual(descriptor.parameters.required,['file']);
-  for(const [ext,id] of Object.entries({docx:'wordcraft',xlsx:'gridcraft',pdf:'pdfcraft',dxf:'cadcraft'})){
+  for(const [ext,id] of Object.entries({docx:'wordcraft',xlsx:'gridcraft',pptx:'deckcraft',pdf:'pdfcraft',dxf:'cadcraft'})){
     const name="O'Brien “Guide”."+ext.toUpperCase();
     assert.deepEqual(documentQuery(name),{app:id,name,path:null});
     assert.equal(documentQuery('/workspace/Dept A/'+name).path,'Dept A/'+name);
@@ -58,4 +58,16 @@ test('recheck membership before dispatch and preserve revocation during search',
     reads++;controller.abort();return data(path);
   }},documentQuery(filename),()=>controller.signal.throwIfAborted()),{name:'AbortError'});
   assert.equal(reads,1);
+});
+
+test('equal presentation names retain both paths and reject a folder change before opening',async()=>{
+  const left='Shipments/Week 1/Report.pptx',right='Shipments/Week 2/Report.pptx';
+  const {files,entries}=fixture([right,'Shipments/Week 2/Report.xlsx',left]);
+  const request=documentQuery('/workspace/'+left);
+  assert.equal(request.app,'deckcraft');
+  const lookup=await findDocuments(files,request,()=>{});
+  assert.deepEqual(lookup.rows.map(row=>row.path),[left,right]);
+  await lookup.verify(()=>{});
+  entries.push({path:'Shipments/Week 3/Report.pptx',directory:false});
+  await assert.rejects(lookup.verify(()=>{}),/Choose the saved document/);
 });
