@@ -4,6 +4,14 @@
 
 On signed viewer `e0108600`, **two Files functions** were offered among 28 app functions. The 274-function review catalog includes the same pair. In the browser, guest Bash and QCodex can also read or change the entire signed-in Files drive under `/workspace`. Disconnecting an editor leaves that drive available. A guest using Files without an account has temporary storage in the current tab.
 
+## Verified signed audio conversion
+
+On 21 December 2026, [ksu.codes](https://ksu.codes/) ran browser QCodex 0.179.0 on viewer `daa756588e8b`. Qwen4 on R730 used `mcp__files__convert_audio` once for WAV to FLAC and once for FLAC to a new WAV. It reported the duration and sample rate correctly both times. The two turns and chat title used five requests and settled at 5,238 CC for this example.
+
+The input was a generated 2.5-second, 16-bit stereo signal at 48 kHz. A fresh browser reopened both copies. Independent decoding matched all 120,000 stereo frames in each file. The final WAV and untouched input were identical byte for byte. Play and Pause worked on both outputs. The browser was muted, so this check measured playback progress without evaluating speaker quality.
+
+A separate manual test cancelled a preview in each direction, checked that no file had appeared, then repeated the conversion and saved a new copy. Neither manual conversion nor the separate reopen used a model request.
+
 ## Open the intended copy
 
 1. In **System Tools → Files**, choose **Search files** and enter a filename or part of it. Use **This folder only** to narrow the results. Select a match to reveal it, compare the folder path and choose **Open** or press **Enter**.
@@ -32,4 +40,4 @@ The [pinned FFmpeg engine](https://github.com/CC-David-CC/engine-ffmpeg/tree/f07
 | Isolated ARM64 selection | A scripted provider and simulated editor opened only the chosen path. An old number after restart opened nothing. A fresh full path worked. See [selection checks](../tests/open-document.test.mjs). |
 | Isolated browser FFmpeg | Eight manual and scripted Chromium runs across Intel and SwiftShader, desktop and touch emulation. WAV → FLAC → WAV preserved 132,000 samples and playback worked. See [conversion checks](../tests/convert-audio.test.mjs) and the [engine test](../tests/audio-engine.py). |
 
-Still open are signed natural-language duplicate selection and conversion with live storage, plus physical phone checks for those paths. The [earlier Galaxy S10+ test](webos-qa/PHONE.md) covered upload and editor handoff on an earlier Files revision.
+Signed duplicate-name selection and physical phone checks for these paths remain open. The [earlier Galaxy S10+ test](webos-qa/PHONE.md) covered upload and editor handoff on an earlier Files revision.
